@@ -1,0 +1,15 @@
+services:
+  legado-server:
+    build: .
+    container_name: legado-server-rs
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-change-me-now}"
+      LEGADO_HOST: "0.0.0.0"
+      LEGADO_PORT: "8080"
+      LEGADO_DATA_DIR: "/data"
+      LEGADO_SECURE_COOKIES: "${LEGADO_SECURE_COOKIES:-false}"
+    volumes:
+      - ./data:/data

@@ -1,0 +1,17 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Frontend build & deps
+/web/node_modules/
+/web/dist/
+
+# Runtime data & local secrets
+/data/
+/config/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+.env.local
+.DS_Store

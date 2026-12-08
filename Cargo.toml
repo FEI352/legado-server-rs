@@ -1,0 +1,88 @@
+[package]
+name = "legado-server-rs"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "High-performance Rust rewrite of Legado Server (originally lukelzlz/legado-server) with React 19 Web UI and SQLite WAL compatibility."
+repository = "https://github.com/FEI352/legado-server-rs"
+
+[dependencies]
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+tokio-stream = "0.1"
+futures = "0.3"
+
+# Web & HTTP
+axum = { version = "0.8", features = ["ws", "multipart", "macros"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "compression-gzip", "trace", "limit"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate", "cookies", "json", "stream", "charset"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+url = "2"
+percent-encoding = "2"
+mime_guess = "2"
+bytes = "1"
+rust-embed = "8"
+
+# Serialization & Config
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+quick-xml = "0.37"
+
+# Database
+rusqlite = { version = "0.32", features = ["bundled", "chrono", "serde_json", "functions"] }
+r2d2 = "0.8"
+r2d2_sqlite = "0.25"
+
+# Parsing & Rule Engine
+scraper = "0.22"
+serde_json_path = "0.7"
+regex = "1"
+fancy-regex = "0.14"
+encoding_rs = "0.8"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1"
+rquickjs = { version = "0.9", features = ["classes", "array-buffer"] }
+
+# Security & Crypto
+sha2 = "0.10"
+md-5 = "0.10"
+pbkdf2 = { version = "0.12", features = ["simple"] }
+aes = "0.8"
+cbc = "0.1"
+ecb = "0.1"
+des = "0.8"
+cipher = { version = "0.4", features = ["block-padding"] }
+base64 = "0.22"
+hex = "0.4"
+rand = "0.8"
+subtle = "2"
+
+# Concurrency, Time & Observability
+dashmap = "6"
+parking_lot = "0.12"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+httpdate = "1"
+once_cell = "1"
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
