@@ -48,7 +48,9 @@ pub fn static_router<S: Clone + Send + Sync + 'static>(external_dir: Option<Path
             move || async move { serve_web_no_cache(&c, "index.html", "text/html; charset=utf-8") }
         }))
         .route("/sw.js", get(move || async move {
-            serve_web_no_cache(&c_sw, "sw.js", "application/javascript; charset=utf-8")
+            let mut resp = serve_web_no_cache(&c_sw, "sw.js", "application/javascript; charset=utf-8");
+            resp.headers_mut().insert("Service-Worker-Allowed", HeaderValue::from_static("/"));
+            resp
         }))
         .route("/registerSW.js", get(move || async move {
             serve_web_no_cache(&c_reg, "registerSW.js", "application/javascript; charset=utf-8")

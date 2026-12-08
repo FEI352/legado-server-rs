@@ -10,6 +10,7 @@ import { OpenBook, ReaderScreen } from './ReaderScreen'
 import { MangaReaderScreen } from './MangaReaderScreen'
 import { AudiobookPlayerScreen } from './AudiobookPlayerScreen'
 import { loadReaderSettings, ReaderSettings, ReaderTheme, saveReaderSettings } from './readerSettings'
+import { syncPwaThemeColor } from './pwaThemeSync'
 import { AppHeader } from './AppHeader'
 import { cleanAuthor, cleanTitle, defaultSearchFilters, filterSearchGroups, isExactMatch, isPopularMatch, SearchFilters, SearchGroup, SortMode } from './searchFilters'
 import { groupSearchResults, searchStore, SourceChoice, SourceChoiceStatus, useSearchStore } from './searchStore'
@@ -3536,6 +3537,7 @@ function App() {
       document.documentElement.classList.add(`theme-${settings.theme}`)
       document.body.classList.remove('theme-light', 'theme-paper', 'theme-dark')
       document.body.classList.add(`theme-${settings.theme}`)
+      syncPwaThemeColor(settings.theme)
     }
   }, [settings])
 
