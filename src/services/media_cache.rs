@@ -983,6 +983,10 @@ impl BookCacheService {
                 let _ = self.db.update_book_cache_progress(&req.source_id, &req.book_url, cached_now);
                 last_progress_write = now_ms();
             }
+            if first_error.as_deref().map(|e| e.contains("上游触发反爬")).unwrap_or(false) {
+                // Stop hammering on WAF/captcha: continuing would burn the egress IP reputation
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
 

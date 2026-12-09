@@ -2956,21 +2956,22 @@ mod tests {
 
 
 pub fn looks_like_waf_body(body: &str) -> bool {
+    const STRONG: &[&str] = &[
+        "WAF拦截页面",
+        "您的请求已中断",
+        "__captcha\"",
+        "TencentCaptcha('",
+        "cf-browser-verification",
+        "Just a moment",
+    ];
+    if STRONG.iter().any(|m| body.contains(m)) {
+        return true;
+    }
     if body.len() >= 16384 {
         return false;
     }
-    const MARKERS: &[&str] = &[
-        "WAF拦截页面",
-        "您的请求已中断",
-        "__captcha",
-        "__TENCENT_CHAOS_VM",
-        "var buid",
-        "Just a moment",
-        "cf-browser-verification",
-        "/C2WF946J0/probe",
-        "Access Denied",
-    ];
-    MARKERS.iter().any(|m| body.contains(m))
+    const WEAK: &[&str] = &["__TENCENT_CHAOS_VM", "var buid", "/C2WF946J0/probe"];
+    WEAK.iter().any(|m| body.contains(m))
 }
 
 pub fn strip_waf_cookies(cookie_header: &str) -> String {
