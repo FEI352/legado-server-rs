@@ -975,6 +975,7 @@ struct WorkerProc {
 #[derive(Default)]
 pub struct WebViewWorker {
     inner: tokio::sync::Mutex<Option<WorkerProc>>,
+    pub interactive_waiters: std::sync::atomic::AtomicUsize,
 }
 
 impl WebViewWorker {
@@ -1207,9 +1208,7 @@ impl RuleRunner {
             && method == reqwest::Method::GET
             && self.webview_fetch_cmd.is_some()
         {
-            if let Ok(html) = self.fetch_via_webview_cmd(cur_url.as_str(), source_id, &merged).await {
-                return Ok(html);
-            }
+            return self.fetch_via_webview_cmd(cur_url.as_str(), source_id, &merged, true).await;
         }
 
         for _hop in 0..=MAX_REDIRECTS {
@@ -1294,13 +1293,11 @@ impl RuleRunner {
             let charset = opts.and_then(|o| o.charset.as_deref()).or(header_charset.as_deref());
             let decoded = decode_with_charset(&raw_bytes, charset);
 
-            if is_waf_challenge(status.as_u16(), &decoded)
-                && method == reqwest::Method::GET
-                && self.webview_fetch_cmd.is_some()
-            {
-                if let Ok(html) = self.fetch_via_webview_cmd(cur_url.as_str(), source_id, &merged).await {
-                    return Ok(html);
+            if is_waf_challenge(status.as_u16(), &decoded) {
+                if method == reqwest::Method::GET && self.webview_fetch_cmd.is_some() {
+                    return self.fetch_via_webview_cmd(cur_url.as_str(), source_id, &merged, true).await;
                 }
+                return Err(RuleExecutionError(format!("上游触发反爬/人机验证 (HTTP {})", status.as_u16())));
             }
             if !status.is_success() {
                 return Err(RuleExecutionError(format!("上游返回 HTTP {}", status.as_u16())));
@@ -1317,7 +1314,20 @@ impl RuleRunner {
         url: &str,
         source_id: &str,
         merged_headers: &[(String, String)],
+        interactive: bool,
     ) -> Result<String, RuleExecutionError> {
+        struct InteractiveGuard<'a>(&'a std::sync::atomic::AtomicUsize, bool);
+        impl<'a> Drop for InteractiveGuard<'a> {
+            fn drop(&mut self) {
+                if self.1 {
+                    self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }
+        if interactive {
+            self.webview_worker.interactive_waiters.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        let _ig = InteractiveGuard(&self.webview_worker.interactive_waiters, interactive);
         let Some(cmd_str) = self.webview_fetch_cmd.as_deref() else {
             return Err(RuleExecutionError("未配置 WebView 抓取命令".into()));
         };
@@ -2816,7 +2826,8 @@ pub fn is_waf_challenge(status: u16, body: &str) -> bool {
         }
     }
     if (status == 200 || status == 412 || status == 429 || status == 503) && body.len() < 8192 {
-        if body.contains("__captcha")
+        if body.trim().is_empty()
+            || body.contains("__captcha")
             || (body.contains("/probe.js") && body.contains("var buid"))
             || body.contains("cf-browser-verification")
             || body.contains("Just a moment")

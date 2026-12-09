@@ -922,7 +922,11 @@ impl BookCacheService {
         let mut first_error: Option<String> = None;
         let mut last_progress_write = now_ms();
 
-        for batch in todo.chunks(4) {
+        let chunk_sz = if self.runner.webview_fetch_cmd.is_some() { 1 } else { 4 };
+        for batch in todo.chunks(chunk_sz) {
+            while self.runner.webview_worker.interactive_waiters.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
             let futs = batch.iter().map(|ch| {
                 let runner = self.runner.clone();
                 let sem = self.global_sem.clone();

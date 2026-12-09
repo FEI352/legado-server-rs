@@ -4,7 +4,7 @@ import { api, type ExploreCategory, type ExploreSourceItem, type SearchResult, t
 import { BookCover } from './BookCover'
 import { Icon } from './icons'
 import { toast } from './Toast'
-import { loadSourceBook } from './searchStore'
+import { isValidAuthor, isValidBookTitle, loadSourceBook } from './searchStore'
 import type { OpenBook } from './ReaderScreen'
 
 interface ExplorePageProps {
@@ -200,8 +200,8 @@ export function ExplorePage({ onOpen }: ExplorePageProps) {
       const saved = await api.addToBookshelf({
         sourceId: book.sourceId,
         bookUrl: book.bookUrl,
-        name: details.name || book.name,
-        author: details.author || book.author,
+        name: isValidBookTitle(details.name) ? details.name.trim() : book.name,
+        author: isValidAuthor(details.author) ? details.author.trim() : book.author,
         tocUrl: details.tocUrl,
         coverUrl: details.coverUrl || book.coverUrl,
       })
