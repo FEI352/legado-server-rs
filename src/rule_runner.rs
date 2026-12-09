@@ -1296,7 +1296,7 @@ impl RuleRunner {
                 .await
             {
                 Ok(body) => {
-                    if is_get && ttl > 0 && !is_waf_challenge(200, &body) {
+                    if is_get && ttl > 0 && !looks_like_waf_body(&body) {
                         self.page_cache.put(source_id, &url_part, &body);
                     }
                     return Ok(body);
@@ -1466,16 +1466,19 @@ impl RuleRunner {
                 hdr_map.insert(k.clone(), Value::String(v.clone()));
             }
         }
-        let cookie_header = if !source_id.is_empty() {
+        let raw_cookie_header = if !source_id.is_empty() {
             self.db.get_source_cookie(source_id, url)
         } else {
             String::new()
         };
+        // w_tsfp/waftest are fingerprint-bound WAF tokens minted inside a specific
+        // browser fingerprint; transplanting them to reqwest/cloak triggers instant WAF 403.
+        let cookie_header = strip_waf_cookies(&raw_cookie_header);
         let mut payload_obj = Map::new();
         payload_obj.insert("url".into(), Value::String(url.to_string()));
         payload_obj.insert("sourceId".into(), Value::String(source_id.to_string()));
         payload_obj.insert("cookieEpoch".into(), Value::from(self.page_cache.source_epoch(source_id)));
-        payload_obj.insert("cookieHeader".into(), Value::String(cookie_header));
+        // cookieHeader is set per-attempt inside the retry loop below
         payload_obj.insert("headers".into(), Value::Object(hdr_map));
         payload_obj.insert("timeoutMs".into(), Value::from(28000));
 
@@ -1483,14 +1486,17 @@ impl RuleRunner {
             self.webview_sources.insert(source_id.to_string());
         }
         let use_worker = parts.iter().any(|p| p.ends_with("cloak-worker.mjs"));
-        let v: Value = if use_worker {
+        let mut attempt_cookie = cookie_header.clone();
+        let v: Value = loop {
+            payload_obj.insert("cookieHeader".into(), Value::String(attempt_cookie.clone()));
+            let attempt_v: Value = if use_worker {
             self.webview_worker
                 .call_worker(&parts, &payload_obj, interactive)
                 .await
                 .map_err(RuleExecutionError)?
         } else {
             use tokio::io::AsyncWriteExt;
-            let payload = Value::Object(payload_obj).to_string();
+            let payload = Value::Object(payload_obj.clone()).to_string();
             let mut child = tokio::process::Command::new(&parts[0])
                 .args(&parts[1..])
                 .stdin(std::process::Stdio::piped())
@@ -1512,6 +1518,14 @@ impl RuleRunner {
             }
             serde_json::from_slice(&out.stdout)
                 .map_err(|e| RuleExecutionError(format!("WebView 返回非 JSON: {e}")))?
+            };
+            let attempt_html = attempt_v.get("html").and_then(Value::as_str).unwrap_or("");
+            if looks_like_waf_body(attempt_html) && !attempt_cookie.is_empty() {
+                // Transplanted login cookies triggered WAF block for this fingerprint/IP: retry anonymously
+                attempt_cookie = String::new();
+                continue;
+            }
+            break attempt_v;
         };
 
         if !source_id.is_empty() {
@@ -1521,7 +1535,7 @@ impl RuleRunner {
                     let name = ck.get("name").and_then(Value::as_str).unwrap_or("").trim();
                     let val = ck.get("value").and_then(Value::as_str).unwrap_or("");
                     let dom = ck.get("domain").and_then(Value::as_str).unwrap_or("").trim().trim_start_matches('.');
-                    if name.is_empty() || name == "x-waf-captcha-referer" {
+                    if name.is_empty() || matches!(name, "x-waf-captcha-referer" | "w_tsfp" | "waftest") {
                         continue;
                     }
                     let target_dom = if dom.is_empty() { url } else { dom };
@@ -1534,6 +1548,11 @@ impl RuleRunner {
             }
         }
         let html = v.get("html").and_then(Value::as_str).unwrap_or("").to_string();
+        if looks_like_waf_body(&html) {
+            return Err(RuleExecutionError(
+                "上游触发反爬/人机验证，页面未能通过校验".into(),
+            ));
+        }
         if html.is_empty() || !v.get("ok").and_then(Value::as_bool).unwrap_or(false) {
             return Err(RuleExecutionError(
                 v.get("error").and_then(Value::as_str).unwrap_or("WebView 返回空页面").to_string(),
@@ -2931,39 +2950,43 @@ mod tests {
 
 
 
+pub fn looks_like_waf_body(body: &str) -> bool {
+    if body.len() >= 16384 {
+        return false;
+    }
+    const MARKERS: &[&str] = &[
+        "WAF拦截页面",
+        "您的请求已中断",
+        "__captcha",
+        "__TENCENT_CHAOS_VM",
+        "var buid",
+        "Just a moment",
+        "cf-browser-verification",
+        "/C2WF946J0/probe",
+        "Access Denied",
+    ];
+    MARKERS.iter().any(|m| body.contains(m))
+}
+
+pub fn strip_waf_cookies(cookie_header: &str) -> String {
+    cookie_header
+        .split(';')
+        .map(|part| part.trim())
+        .filter(|part| {
+            let name = part.split('=').next().unwrap_or("").trim();
+            !name.is_empty()
+                && !matches!(name, "w_tsfp" | "waftest" | "x-waf-captcha-referer")
+        })
+        .map(|part| part.to_string())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 pub fn is_waf_challenge(status: u16, body: &str) -> bool {
-    if status == 202
-        && (body.trim().is_empty()
-            || body.contains("probe.js")
-            || body.contains("x-waf-captcha")
-            || body.contains("__TENCENT_CHAOS_VM"))
-    {
+    if body.trim().is_empty() && matches!(status, 202 | 403 | 412 | 429 | 503) {
         return true;
     }
-    if status == 403 && body.len() < 8192 {
-        let trimmed = body.trim();
-        if trimmed.is_empty()
-            || trimmed.contains("__captcha")
-            || trimmed.contains("probe.js")
-            || trimmed.contains("cf-browser-verification")
-            || trimmed.contains("Just a moment")
-            || trimmed.contains("Access Denied")
-            || trimmed.contains("WAF")
-        {
-            return true;
-        }
-    }
-    if (status == 200 || status == 412 || status == 429 || status == 503) && body.len() < 8192 {
-        if body.trim().is_empty()
-            || body.contains("__captcha")
-            || (body.contains("/probe.js") && body.contains("var buid"))
-            || body.contains("cf-browser-verification")
-            || body.contains("Just a moment")
-        {
-            return true;
-        }
-    }
-    false
+    looks_like_waf_body(body)
 }
 
 pub fn html_unescape(s: &str) -> String {
