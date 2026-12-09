@@ -1300,7 +1300,7 @@ impl RuleRunner {
         }
     }
 
-    fn select_list_nodes(
+    pub fn select_list_nodes(
         &self,
         body: &str,
         list_rule: &str,
@@ -2651,7 +2651,7 @@ mod tests {
 
         let db = Database::open(&std::env::temp_dir().join(format!("legado_rr_qd_{}.sqlite", std::process::id()))).unwrap();
         let rr = RuleRunner::new(db, vec![]);
-        let toc_rule = "@css:\n#allCatalog>.catalog-volume>label,\n#allCatalog>.catalog-volume>ul\n@js:\nvar list=[];$=result;for(var i in $){if(/volume-name/.test(String($[i]))){list.push({text:$[i].text(),volume:true});}else{$[i].select('li').forEach(function(a){list.push({text:a.select('a').text(),href:a.select('a').attr('href')});});}}\nlist";
+        let toc_rule = "@css:\n#allCatalog>.catalog-volume>label,\n#allCatalog>.catalog-volume>ul\n@js:\nlist=[];$=result;for(i in $){if(/volume-name/.test(String($[i]))){list.push({text:$[i].text(),volume:true});}else{$[i].select('li').forEach(a=>{list.push({text:a.select('a').text(),href:a.select('a').attr('href')});});}}\nlist";
         let nodes = rr.select_list_nodes(html, toc_rule, &sb, &mut ctx, "https://www.qidian.com");
         assert_eq!(nodes.len(), 2);
         assert_eq!(nodes[1].eval_rule("text", &sb, &mut ctx, None, "https://www.qidian.com").as_deref(), Some("第一章"));

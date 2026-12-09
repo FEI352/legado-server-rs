@@ -8,7 +8,7 @@ use des::Des;
 use md5::{Digest as Md5Digest, Md5};
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
-use rquickjs::{Context, Function, Runtime};
+use rquickjs::{context::EvalOptions, Context, Function, Runtime};
 use scraper::{Html, Selector};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -489,15 +489,21 @@ impl JsSandbox {
             ctx.eval::<(), _>(JS_BOOTSTRAP_PRELUDE)
                 .map_err(|e| format_js_error(&ctx, e))?;
 
+            let mk_sloppy = || {
+                let mut o = EvalOptions::default();
+                o.strict = false;
+                o
+            };
+
             // Evaluate jsLib separately first (swallow errors into last_error)
             if !exec_ctx.js_lib.trim().is_empty() {
-                if let Err(e) = ctx.eval::<(), _>(exec_ctx.js_lib.as_str()) {
+                if let Err(e) = ctx.eval_with_options::<(), _>(exec_ctx.js_lib.as_str(), mk_sloppy()) {
                     let msg = format_js_error(&ctx, e);
                     shared_ctx.lock().last_error = Some(msg);
                 }
             }
 
-            // Evaluate rule script
+            // Evaluate rule script in non-strict mode (Android Rhino parity for bare variable assignments)
             let executable = if has_top_level_return(stripped) {
                 format!("(function(){{\n{stripped}\n}})()")
             } else {
@@ -505,7 +511,7 @@ impl JsSandbox {
             };
 
             let val: rquickjs::Value = ctx
-                .eval(executable.as_str())
+                .eval_with_options(executable.as_str(), mk_sloppy())
                 .map_err(|e| format_js_error(&ctx, e))?;
 
             let out = js_value_to_opt_string(&ctx, val).or_else(|| {
