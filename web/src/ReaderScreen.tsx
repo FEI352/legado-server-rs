@@ -381,6 +381,8 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
   const [pageIndex, setPageIndex] = useState(0)
   const [pageCount, setPageCount] = useState(1)
   const [columnWidth, setColumnWidth] = useState(600)
+  const columnWidthRef = useRef(600)
+  const [layoutReadySig, setLayoutReadySig] = useState('')
   const [stride, setStride] = useState(640)
   const [isDoubleColumn, setIsDoubleColumn] = useState(false)
   const columnGap = 40
@@ -1997,7 +1999,15 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     // bookmarkJumpTick 入依赖：同一章内跳书签时内容不变，靠这个 tick 把对齐重跑一遍
   }, [bookmarkJumpTick, chapterIndex, content, loading, scrollStream, settings.pageMode])
 
-  // Pagination measurement
+  // Pagination measurement: two-pass settle.
+  // Pass 1 derives the desired columnWidth purely from the viewport width. If it
+  // differs from the width currently applied to the column body, apply it and
+  // re-measure on the next frame: scrollWidth read under the OLD column width
+  // otherwise yields a pageCount/stride pair that mismatches the rendered
+  // columns, so translateX lands mid-column (the "back button then reopen
+  // book lands at a broken page offset" bug). Only pass 2, measured under the
+  // settled column width, may set pageCount, the initial page, and the ready
+  // signature that gates the track transform.
   const measurePagination = useCallback(() => {
     const viewport = viewportRef.current
     const body = bodyRef.current
@@ -2006,60 +2016,97 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     if (w <= 0) return
     if (loading || !content) return
 
-    const totalScrollWidth = body.scrollWidth
-    const layout = calculatePaginationLayout({
-      viewportWidth: w,
-      totalScrollWidth,
-      columnGap,
-      columnMode: settings.columnMode,
-    })
+    const run = (): void => {
+      const vp = viewportRef.current
+      const bd = bodyRef.current
+      if (!vp || !bd) return
+      const vw = vp.clientWidth
+      if (vw <= 0) return
 
-    setColumnWidth(layout.columnWidth)
-    setStride(layout.stride)
-    setIsDoubleColumn(layout.isDoubleColumn)
-    setPageCount(layout.pageCount)
+      const desired = calculatePaginationLayout({
+        viewportWidth: vw,
+        totalScrollWidth: 0,
+        columnGap,
+        columnMode: settings.columnMode,
+      })
+      if (desired.columnWidth !== columnWidthRef.current) {
+        columnWidthRef.current = desired.columnWidth
+        setColumnWidth(desired.columnWidth)
+        setStride(desired.stride)
+        setIsDoubleColumn(desired.isDoubleColumn)
+        setLayoutReadySig('')
+        requestAnimationFrame(run)
+        return
+      }
 
-    /**
-     * 新章的分页已经量好 ⇒ 内容真的就位了，可以开始「滑入」。
-     *
-     * 刻意用 ref 而不是读 `chapterTurn` state：那样会把 `chapterTurn` 塞进本回调的依赖，
-     * 每次过渡都重建 `measurePagination`，进而让上层 layout effect 重跑一遍排版。
-     */
-    const startChapterTurnIn = () => {
-      if (!chapterTurnPendingRef.current) return
-      chapterTurnPendingRef.current = false
-      setChapterTurn('in')
+      const layout = calculatePaginationLayout({
+        viewportWidth: vw,
+        totalScrollWidth: bd.scrollWidth,
+        columnGap,
+        columnMode: settings.columnMode,
+      })
+
+      setColumnWidth(layout.columnWidth)
+      setStride(layout.stride)
+      setIsDoubleColumn(layout.isDoubleColumn)
+      setPageCount(layout.pageCount)
+
+      /**
+       * 新章的分页已经量好 ⇒ 内容真的就位了，可以开始「滑入」。
+       *
+       * 刻意用 ref 而不是读 `chapterTurn` state：那样会把 `chapterTurn` 塞进本回调的依赖，
+       * 每次过渡都重建 `measurePagination`，进而让上层 layout effect 重跑一遍排版。
+       */
+      const startChapterTurnIn = () => {
+        if (!chapterTurnPendingRef.current) return
+        chapterTurnPendingRef.current = false
+        setChapterTurn('in')
+      }
+
+      if (targetInitialPageRef.current === 'last') {
+        targetInitialPageRef.current = null
+        initialPagePositionRef.current = null
+        setPageIndex(layout.pageCount - 1)
+        startChapterTurnIn()
+      } else if (targetInitialPageRef.current === 'first') {
+        targetInitialPageRef.current = null
+        initialPagePositionRef.current = null
+        setPageIndex(0)
+        startChapterTurnIn()
+      } else if (initialPagePositionRef.current !== null) {
+        const pos = initialPagePositionRef.current
+        initialPagePositionRef.current = null
+        const target = Math.min(layout.pageCount - 1, Math.max(0, Math.round(pos * (layout.pageCount - 1))))
+        setPageIndex(target)
+      } else {
+        setPageIndex(curr => Math.min(curr, layout.pageCount - 1))
+      }
+
+      setLayoutReadySig(`${chapterIndex}|${settings.columnMode}|${settings.fontSize}|${settings.lineHeight}|${settings.letterSpacing}|${settings.paragraphSpacing}|${settings.maxWidth}|${settings.contentPadding}|${settings.font}`)
     }
 
-    if (targetInitialPageRef.current === 'last') {
-      targetInitialPageRef.current = null
-      initialPagePositionRef.current = null
-      setPageIndex(layout.pageCount - 1)
-      startChapterTurnIn()
-    } else if (targetInitialPageRef.current === 'first') {
-      targetInitialPageRef.current = null
-      initialPagePositionRef.current = null
-      setPageIndex(0)
-      startChapterTurnIn()
-    } else if (initialPagePositionRef.current !== null) {
-      const pos = initialPagePositionRef.current
-      initialPagePositionRef.current = null
-      const target = Math.min(layout.pageCount - 1, Math.max(0, Math.round(pos * (layout.pageCount - 1))))
-      setPageIndex(target)
-    } else {
-      setPageIndex(curr => Math.min(curr, layout.pageCount - 1))
-    }
-  }, [columnGap, content, loading, settings.columnMode])
+    run()
+  }, [columnGap, content, loading, settings.columnMode, settings.fontSize, settings.lineHeight, settings.letterSpacing, settings.paragraphSpacing, settings.maxWidth, settings.contentPadding, settings.font, chapterIndex])
 
   useLayoutEffect(() => {
     if (settings.pageMode !== 'paginate') return
     if (loading || !content) return
+    setLayoutReadySig('')
     measurePagination()
+    let fontsCancelled = false
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!fontsCancelled) measurePagination()
+      })
+    }
     const viewport = viewportRef.current
     if (!viewport) return
     const observer = new ResizeObserver(() => measurePagination())
     observer.observe(viewport)
-    return () => observer.disconnect()
+    return () => {
+      fontsCancelled = true
+      observer.disconnect()
+    }
   }, [
     settings.pageMode,
     content,
@@ -2525,6 +2572,8 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     }
   }, [chapterIndex, isDraggingSlider])
 
+  const paginateLayoutSig = `${chapterIndex}|${settings.columnMode}|${settings.fontSize}|${settings.lineHeight}|${settings.letterSpacing}|${settings.paragraphSpacing}|${settings.maxWidth}|${settings.contentPadding}|${settings.font}`
+  const paginationReady = layoutReadySig === paginateLayoutSig
   const totalChapters = currentBook.chapters.length
   const displayChapterIndex = isDraggingSlider ? sliderChapterIndex : chapterIndex
   const displayChapterTitle = formatChapterTitle(currentBook.chapters[displayChapterIndex]?.title || '')
@@ -2812,7 +2861,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
                 }
               }}
             >
-              <div className={`reader-paginated-track ${chapterTurn ? 'is-turning' : ''}`} style={{ transform: `translateX(-${pageIndex * stride}px)` }}>
+              <div className={`reader-paginated-track ${chapterTurn ? 'is-turning' : ''}`} style={{ transform: `translateX(-${paginationReady ? pageIndex * stride : 0}px)` }}>
                 <article ref={bodyRef} className={`reader-paginated-column-body font-${settings.font}`} style={{ columnWidth: `${columnWidth}px`, columnGap: `${columnGap}px` }}>
                   <h1>{chapter ? formatChapterTitle(chapter.title) : ''}</h1>
                   {loading && <ReaderContentSkeleton />}

@@ -212,6 +212,19 @@ test('ReaderPagination - MultiColumn: calculatePaginationLayout auto mode transi
   assert.equal(wideLayout.stride, 940) // 2 * (430 + 40) = 940
 })
 
+test('ReaderPagination - MultiColumn: stride 恒等于双页步长且不超出视口（防错位回归）', () => {
+  for (const vw of [800, 840, 900, 1048, 1080, 1400]) {
+    const layout = calculatePaginationLayout({ viewportWidth: vw, totalScrollWidth: 5000, columnGap: 40, columnMode: 'double' })
+    assert.equal(layout.stride, 2 * (layout.columnWidth + 40), `vw=${vw} stride 必须等于 2*(cw+gap)`)
+    assert.ok(2 * layout.columnWidth + 40 <= vw, `vw=${vw} 双栏总宽不得超出视口`)
+  }
+  for (const vw of [600, 800, 1048]) {
+    const layout = calculatePaginationLayout({ viewportWidth: vw, totalScrollWidth: 5000, columnGap: 40, columnMode: 'single' })
+    assert.equal(layout.stride, layout.columnWidth + 40, `vw=${vw} 单栏 stride 必须等于 cw+gap`)
+    assert.equal(layout.columnWidth, vw)
+  }
+})
+
 test('ReaderPagination - Math: Page progress calculation and restoration mapping', () => {
   // Single page chapter
   const pageCount1 = 1
