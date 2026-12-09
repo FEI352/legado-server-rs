@@ -1158,7 +1158,13 @@
     "connectFailed": "ブックソースへの接続に失敗しました",
     "failedToLoadToc": "目次の読み込みに失敗しました",
     "localImportLabel": "ローカルファイル",
-    "importFailedPrefix": "インポートに失敗しました：{{reason}}"
+    "importFailedPrefix": "インポートに失敗しました：{{reason}}",
+    "serverTotalCacheTitle": "サーバー総キャッシュ上限（ページ / 表紙 / メディア）",
+    "serverPageCache": "ページHTMLキャッシュ",
+    "serverCoverCache": "表紙ディスクキャッシュ",
+    "serverBookContentCache": "本文 SQLite キャッシュ",
+    "clearTransientCache": "ページ・表紙キャッシュを消去",
+    "clearedTransientCache": "サーバーのページ・表紙キャッシュを消去しました"
   },
   "rules": {
     "title": "置換ルール",

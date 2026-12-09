@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { api, type MangaCacheBookStat, type MangaCacheStats } from './api'
+import { api, type MangaCacheBookStat, type MangaCacheStats, type ServerCacheOverview } from './api'
 import { Icon } from './icons'
 import {
   clearAllOffline,
@@ -33,6 +33,7 @@ export function OfflineCacheModal({ onClose }: OfflineCacheModalProps) {
   const [clearing, setClearing] = useState(false)
   /** 服务端图片缓存（方案 E）：与上面的"本机 IndexedDB"**分开统计、分开显示** —— 否则用户无法判断空间被谁吃了。 */
   const [serverStats, setServerStats] = useState<MangaCacheStats | null>(null)
+  const [cacheOverview, setCacheOverview] = useState<ServerCacheOverview | null>(null)
   const [serverBusy, setServerBusy] = useState(false)
 
   const loadStats = async () => {
@@ -48,7 +49,12 @@ export function OfflineCacheModal({ onClose }: OfflineCacheModalProps) {
 
   const loadServerStats = async () => {
     try {
-      setServerStats(await api.imageCacheStats())
+      const [imgStats, overview] = await Promise.all([
+        api.imageCacheStats(),
+        api.serverCacheStats().catch(() => null),
+      ])
+      setServerStats(imgStats)
+      setCacheOverview(overview)
     } catch {
       // 服务端缓存统计读不到（未登录/离线）不该让整个面板失败：本机部分仍然可用
       setServerStats(null)
@@ -83,6 +89,19 @@ export function OfflineCacheModal({ onClose }: OfflineCacheModalProps) {
       await loadServerStats()
     } catch {
       toast.error(t('source.clearFailed', '清理失败'))
+    }
+  }
+
+  const handleClearTransientServer = async () => {
+    setServerBusy(true)
+    try {
+      await api.clearTransientCache()
+      toast.success(t('source.clearedTransientCache', '已清理服务端网页与封面缓存'))
+      await loadServerStats()
+    } catch {
+      toast.error(t('source.clearFailed', '清理失败'))
+    } finally {
+      setServerBusy(false)
     }
   }
 
@@ -226,6 +245,47 @@ export function OfflineCacheModal({ onClose }: OfflineCacheModalProps) {
                 与上面的本机 IndexedDB 缓存**必须分开显示**：两者都可能吃掉空间，
                 混成一个数字用户根本判断不出该清哪一个。
               */}
+              {cacheOverview && (
+                <div className="offline-books-section server-cache-section">
+                  <div className="offline-books-header">
+                    <span>{t('source.serverTotalCacheTitle', '服务端总缓存配额（网页 / 封面 / 媒体）')}</span>
+                    <small>{formatBytes(cacheOverview.totalBytes)} / {formatBytes(cacheOverview.totalQuotaBytes)}</small>
+                  </div>
+                  <div className="cache-overview-card">
+                    <div className="overview-item">
+                      <span className="overview-label">{t('source.serverPageCache', '网页加速缓存')}</span>
+                      <strong className="overview-value text-teal">
+                        {formatBytes(cacheOverview.pageBytes)}
+                        <small className="overview-quota"> ({cacheOverview.pageCount} 页 / {formatBytes(cacheOverview.pageQuotaBytes)})</small>
+                      </strong>
+                    </div>
+                    <div className="overview-divider" />
+                    <div className="overview-item">
+                      <span className="overview-label">{t('source.serverCoverCache', '封面磁盘缓存')}</span>
+                      <strong className="overview-value">
+                        {formatBytes(cacheOverview.coverBytes)}
+                        <small className="overview-quota"> ({cacheOverview.coverCount} 张 / {formatBytes(cacheOverview.coverQuotaBytes)})</small>
+                      </strong>
+                    </div>
+                    <div className="overview-divider" />
+                    <div className="overview-item">
+                      <span className="overview-label">{t('source.serverBookContentCache', '正文 SQLite 缓存')}</span>
+                      <strong className="overview-value">{formatBytes(cacheOverview.bookContentBytes)}</strong>
+                    </div>
+                  </div>
+                  <div className="server-cache-footer">
+                    <button
+                      type="button"
+                      className="subtle-button"
+                      disabled={serverBusy}
+                      onClick={() => void handleClearTransientServer()}
+                    >
+                      {t('source.clearTransientCache', '清理网页与封面缓存')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="offline-books-section server-cache-section">
                 <div className="offline-books-header">
                   <span>{t('source.serverImageCacheTitle', '服务端图片缓存（漫画）')}</span>

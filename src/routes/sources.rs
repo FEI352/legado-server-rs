@@ -285,7 +285,10 @@ async fn put_source(
         parsed.id = id;
     }
     match st.db.save_source(&parsed, req.version) {
-        Ok(rec) => Json(rec).into_response(),
+        Ok(rec) => {
+            st.runner.page_cache.invalidate_source(&rec.id);
+            Json(rec).into_response()
+        }
         Err(DbError::VersionConflict) => api_error_raw(StatusCode::CONFLICT, "version_conflict", "书源版本冲突，请刷新后重试"),
         Err(e) => api_error_raw(StatusCode::BAD_REQUEST, "invalid_source", e.to_string()),
     }
@@ -375,6 +378,7 @@ async fn post_login_info(
 ) -> Response {
     if let Err(r) = st.auth.require_session(&headers, true) { return r; }
     let _ = st.db.save_source_login_info(&id, req.login_info);
+    st.runner.page_cache.invalidate_source(&id);
     if let Some(h) = req.login_header {
         let _ = st.db.save_source_login_header(&id, Some(h));
     }
@@ -387,6 +391,7 @@ async fn post_login_info(
 async fn delete_login_info(State(st): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
     if let Err(r) = st.auth.require_session(&headers, true) { return r; }
     let _ = st.db.remove_source_login_info(&id);
+    st.runner.page_cache.invalidate_source(&id);
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -398,12 +403,14 @@ async fn post_login_header(
 ) -> Response {
     if let Err(r) = st.auth.require_session(&headers, true) { return r; }
     let _ = st.db.save_source_login_header(&id, req.login_header);
+    st.runner.page_cache.invalidate_source(&id);
     Json(json!({ "ok": true })).into_response()
 }
 
 async fn delete_login_header(State(st): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
     if let Err(r) = st.auth.require_session(&headers, true) { return r; }
     let _ = st.db.save_source_login_header(&id, None);
+    st.runner.page_cache.invalidate_source(&id);
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -424,6 +431,7 @@ async fn post_login_cookie(
 ) -> Response {
     let target_url = req.url.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(&id);
     let count = st.db.set_source_cookie(&id, target_url, &req.cookie).unwrap_or(0) as i32;
+    st.runner.page_cache.invalidate_source(&id);
     let mut resp = Json(SourceLoginCookieResponse {
         ok: true,
         message: Some("Cookie 同步成功".into()),
@@ -700,6 +708,7 @@ async fn browser_js_cookie(
     }
     let target_url = req.url.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(&id);
     let count = st.db.set_source_cookie(&id, target_url, &req.cookie).unwrap_or(0) as i32;
+    st.runner.page_cache.invalidate_source(&id);
     let mut resp = Json(json!({ "ok": true, "count": count })).into_response();
     resp.headers_mut().insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
     resp

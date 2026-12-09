@@ -39,6 +39,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/settings/locale", get(get_locale).put(put_locale))
         .route("/api/auto-cache/settings", get(get_auto_cache_settings).put(put_auto_cache_settings))
         .route("/api/auto-cache/run-now", post(run_auto_cache_now))
+        .route("/api/cache/stats", get(get_cache_stats))
+        .route("/api/cache/transient", axum::routing::delete(clear_transient_cache))
         // Explore
         .route("/api/explore/sources", get(list_explore_sources))
         .route("/api/explore/categories", get(list_explore_categories))
@@ -103,6 +105,44 @@ async fn put_auto_cache_settings(
 async fn run_auto_cache_now(State(st): State<AppState>, headers: HeaderMap) -> Response {
     if let Err(r) = st.auth.require_session(&headers, true) { return r; }
     Json(st.auto_cache.tick(true).await).into_response()
+}
+
+
+async fn get_cache_stats(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = st.auth.require_session(&headers, false) { return r; }
+    let (page_bytes, page_quota_bytes, page_count) = st.runner.page_cache.stats();
+    let (cover_bytes, cover_quota_bytes, cover_count) = st.cover_cache.stats();
+    let img = st.image_cache.stats();
+    let aud = st.audio_cache.stats();
+    let book_content_bytes = st.db.sum_book_content_bytes().unwrap_or(0).max(0) as u64;
+    let total_bytes = page_bytes + cover_bytes + img.disk_bytes.max(0) as u64 + aud.disk_bytes.max(0) as u64 + book_content_bytes;
+    let total_quota_bytes = page_quota_bytes + cover_quota_bytes + img.quota_bytes.max(0) as u64 + aud.quota_bytes.max(0) as u64;
+    Json(json!({
+        "pageBytes": page_bytes,
+        "pageQuotaBytes": page_quota_bytes,
+        "pageCount": page_count,
+        "coverBytes": cover_bytes,
+        "coverQuotaBytes": cover_quota_bytes,
+        "coverCount": cover_count,
+        "mangaBytes": img.disk_bytes,
+        "mangaQuotaBytes": img.quota_bytes,
+        "audioBytes": aud.disk_bytes,
+        "audioQuotaBytes": aud.quota_bytes,
+        "bookContentBytes": book_content_bytes,
+        "totalBytes": total_bytes,
+        "totalQuotaBytes": total_quota_bytes,
+    })).into_response()
+}
+
+async fn clear_transient_cache(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = st.auth.require_session(&headers, true) { return r; }
+    let pages_removed = st.runner.page_cache.clear_all();
+    let covers_removed = st.cover_cache.clear_proxy_cache();
+    Json(json!({
+        "ok": true,
+        "pagesRemoved": pages_removed,
+        "coversRemoved": covers_removed,
+    })).into_response()
 }
 
 async fn list_explore_sources(State(st): State<AppState>, headers: HeaderMap) -> Response {

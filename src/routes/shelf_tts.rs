@@ -69,6 +69,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/covers/refresh", post(refresh_bookmark_covers))
         .route("/api/covers/book", put(attach_book_cover))
         .route("/api/covers/candidates", get(cover_candidates))
+        .route("/api/covers/proxy", get(proxy_cover))
         .route("/api/covers/{key}", get(get_cover))
         .route("/api/reading-progress", get(get_reading_progress).put(put_reading_progress))
         .route("/api/progress-sync/settings", get(get_progress_sync_settings).put(put_progress_sync_settings))
@@ -548,6 +549,32 @@ async fn upload_cover(State(st): State<AppState>, headers: HeaderMap, mut multip
         }
     }
     api_error_raw(StatusCode::BAD_REQUEST, "invalid_cover", "未上传封面文件")
+}
+
+
+async fn proxy_cover(State(st): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
+    if let Err(r) = st.auth.require_session(&headers, false) { return r; }
+    let Some(raw_url) = first_q(&uri, "url").filter(|s| !s.trim().is_empty()) else {
+        return api_error_raw(StatusCode::BAD_REQUEST, "invalid_cover", "缺少封面地址");
+    };
+    let normalized = if raw_url.trim().starts_with("//") {
+        format!("https:{}", raw_url.trim())
+    } else {
+        raw_url.trim().to_string()
+    };
+    let hdrs = first_q(&uri, "sourceId")
+        .and_then(|sid| st.db.get_source(&sid).ok().flatten())
+        .map(|s| st.runner.media_headers(&s.json, &s.id))
+        .unwrap_or_default();
+    match st.cover_cache.fetch_or_get_proxy(&normalized, &hdrs).await {
+        Some((bytes, ct)) => Response::builder()
+            .status(StatusCode::OK)
+            .header(CONTENT_TYPE, ct)
+            .header(CACHE_CONTROL, "private, max-age=86400")
+            .body(Body::from(bytes))
+            .unwrap(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn get_cover(State(st): State<AppState>, headers: HeaderMap, Path(key): Path<String>) -> Response {

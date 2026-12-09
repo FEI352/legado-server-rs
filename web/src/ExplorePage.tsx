@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, type ExploreCategory, type ExploreSourceItem, type SearchResult, type BookshelfItem } from './api'
+import { BookCover } from './BookCover'
 import { Icon } from './icons'
 import { toast } from './Toast'
 import { loadSourceBook } from './searchStore'
@@ -360,21 +361,14 @@ export function ExplorePage({ onOpen }: ExplorePageProps) {
                 return (
                   <article key={`${book.bookUrl}-${idx}`} className="explore-book-card">
                     <div className="explore-book-cover-wrapper">
-                      {book.coverUrl ? (
-                        <img
-                          src={book.coverUrl}
-                          alt={book.name}
-                          className="explore-book-cover"
-                          loading="lazy"
-                          onError={e => {
-                            // 裂图回退为占位卡片
-                            (e.currentTarget as HTMLElement).style.display = 'none'
-                          }}
-                        />
-                      ) : null}
-                      <div className="explore-book-cover-placeholder">
-                        <span className="explore-cover-text">{book.name.slice(0, 4)}</span>
-                      </div>
+                      <BookCover
+                        coverUrl={book.coverUrl}
+                        sourceId={book.sourceId}
+                        name={book.name}
+                        fallbackText={book.name.slice(0, 4)}
+                        className="explore-book-cover"
+                        fallbackClassName="explore-book-cover-placeholder explore-cover-text"
+                      />
                     </div>
 
                     <div className="explore-book-info">

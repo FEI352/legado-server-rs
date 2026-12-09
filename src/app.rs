@@ -8,6 +8,7 @@ use crate::rule_runner::RuleRunner;
 use crate::services::backup::{BackupService, BookProgressSync};
 use crate::services::cover_cache::{migrate_cache_layout, CoverBackfillService, CoverCache};
 use crate::services::imports::NetworkImportService;
+use crate::services::page_cache::PageCacheService;
 use crate::services::media_cache::{
     AudioCacheService, AudioPrefetchService, AutoCacheScheduler, BookCacheService,
     ImageCacheService, MangaPrefetchService,
@@ -63,9 +64,16 @@ impl AppState {
         );
 
         let auth = AuthService::new(db.clone(), config.secure_cookies);
+        let page_cache = PageCacheService::new(
+            Some(config.page_cache_dir.clone()),
+            config.page_cache_quota_bytes,
+            config.page_cache_ttl_secs,
+        );
         let runner = RuleRunner::new(db.clone(), config.default_headers.clone())
-            .with_webview_fetch_cmd(config.webview_fetch_cmd.clone());
-        let cover_cache = CoverCache::new(config.cover_cache_dir.clone(), db.clone());
+            .with_webview_fetch_cmd(config.webview_fetch_cmd.clone())
+            .with_page_cache(page_cache);
+        let cover_cache = CoverCache::new(config.cover_cache_dir.clone(), db.clone())
+            .with_quota_bytes(config.cover_cache_quota_bytes);
         let cover_backfill = CoverBackfillService::new(db.clone(), cover_cache.clone(), runner.clone());
         let image_cache = ImageCacheService::new(
             db.clone(),
@@ -162,6 +170,24 @@ impl AppState {
                     interval.tick().await;
                     let n = ac.run_gc(false);
                     if n > 0 { tracing::info!("[gc] evicted {n} audio tracks"); }
+                }
+            });
+        }
+
+        // Page & Cover proxy cache GC timer
+        {
+            let pc = self.runner.page_cache.clone();
+            let cc = self.cover_cache.clone();
+            tokio::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(IMAGE_GC_INTERVAL_SECS));
+                interval.tick().await;
+                loop {
+                    interval.tick().await;
+                    let np = pc.run_gc(false);
+                    let nc = cc.run_gc(false);
+                    if np > 0 || nc > 0 {
+                        tracing::info!("[gc] evicted {np} cached pages, {nc} proxy covers");
+                    }
                 }
             });
         }

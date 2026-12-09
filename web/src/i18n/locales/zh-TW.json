@@ -1158,7 +1158,13 @@
     "connectFailed": "書源連線失敗",
     "failedToLoadToc": "目錄讀取失敗",
     "localImportLabel": "本機檔案",
-    "importFailedPrefix": "匯入失敗：{{reason}}"
+    "importFailedPrefix": "匯入失敗：{{reason}}",
+    "serverTotalCacheTitle": "伺服端總快取配額（網頁 / 封面 / 媒體）",
+    "serverPageCache": "網頁加速快取",
+    "serverCoverCache": "封面磁碟快取",
+    "serverBookContentCache": "正文 SQLite 快取",
+    "clearTransientCache": "清理網頁與封面快取",
+    "clearedTransientCache": "已清理伺服端網頁與封面快取"
   },
   "rules": {
     "title": "取代淨化規則",

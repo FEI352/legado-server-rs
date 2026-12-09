@@ -407,11 +407,13 @@ function BookDetailModal({
       >
         <header className="book-detail-modal-header">
           <div className="book-detail-heading">
-            {sanitizeImageUrl(book.details.coverUrl) ? (
-              <img className="book-detail-cover" src={sanitizeImageUrl(book.details.coverUrl)!} alt="" referrerPolicy="no-referrer" />
-            ) : (
-              <div className="book-detail-cover-placeholder">{book.details.name.slice(0, 1)}</div>
-            )}
+            <BookCover
+              coverUrl={book.details.coverUrl}
+              sourceId={book.details.sourceId}
+              name={book.details.name}
+              className="book-detail-cover"
+              fallbackClassName="book-detail-cover-placeholder"
+            />
             <div className="book-detail-info">
               <span className="section-kicker">{t('shelf.bookDetail', '书籍详情')}</span>
               <h2>{book.details.name}</h2>

@@ -7,6 +7,16 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 
 impl Database {
+    pub fn sum_book_content_bytes(&self) -> DbResult<i64> {
+        self.read(|db| {
+            Ok(db.query_row(
+                "select coalesce(sum(length(cast(content as blob))), 0) from book_content_cache",
+                [],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+    }
+
     pub fn get_toc_cache(&self, source_id: &str, toc_url: &str) -> DbResult<Option<Vec<Chapter>>> {
         let raw: Option<String> = self.read(|db| {
             Ok(db

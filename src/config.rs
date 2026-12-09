@@ -17,6 +17,9 @@ pub const IMAGE_GC_INTERVAL_SECS: u64 = 5 * 60;
 pub const AUDIO_GC_INTERVAL_SECS: u64 = 5 * 60;
 pub const COVER_SELF_HEAL_START_DELAY_SECS: u64 = 2 * 60;
 pub const COVER_SELF_HEAL_INTERVAL_SECS: u64 = 10 * 60;
+pub const DEFAULT_PAGE_CACHE_QUOTA_GB: f64 = 1.0;
+pub const DEFAULT_COVER_CACHE_QUOTA_GB: f64 = 0.5;
+pub const DEFAULT_PAGE_CACHE_TTL_SECS: u64 = 900;
 
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -29,6 +32,7 @@ pub struct ServerConfig {
     pub comic_cache_dir: PathBuf,
     pub illustration_cache_dir: PathBuf,
     pub audio_cache_dir: PathBuf,
+    pub page_cache_dir: PathBuf,
     pub initial_admin_password: Option<String>,
     pub secure_cookies: bool,
     pub audio_cache_quota_bytes: u64,
@@ -40,6 +44,9 @@ pub struct ServerConfig {
     pub manga_prefetch_enabled: bool,
     pub manga_gc_enabled: bool,
     pub cover_self_heal_enabled: bool,
+    pub page_cache_quota_bytes: u64,
+    pub page_cache_ttl_secs: u64,
+    pub cover_cache_quota_bytes: u64,
     pub default_headers: Vec<(String, String)>,
     pub static_dir: Option<PathBuf>,
     pub webview_fetch_cmd: Option<String>,
@@ -203,6 +210,7 @@ impl ServerConfig {
             comic_cache_dir: data_dir.join(COMIC_DIR_NAME),
             illustration_cache_dir: data_dir.join(ILLUSTRATION_DIR_NAME),
             audio_cache_dir: data_dir.join("audio"),
+            page_cache_dir: data_dir.join("pages"),
             initial_admin_password: pick("ADMIN_PASSWORD", "auth.password"),
             secure_cookies: pick_bool("LEGADO_SECURE_COOKIES", "auth.secure_cookies", true),
             image_cache_quota_bytes: pick_gb(
@@ -230,6 +238,9 @@ impl ServerConfig {
             audio_prefetch_enabled: pick_bool("LEGADO_AUDIO_PREFETCH", "cache.audio.prefetch", true),
             audio_gc_enabled: pick_bool("LEGADO_AUDIO_GC", "cache.audio.gc", true),
             cover_self_heal_enabled: pick_bool("LEGADO_COVER_SELFHEAL", "cover.self_heal", true),
+            page_cache_quota_bytes: pick_gb("LEGADO_PAGE_CACHE_MAX_GB", "cache.page.max_gb", DEFAULT_PAGE_CACHE_QUOTA_GB),
+            page_cache_ttl_secs: pick_usize("LEGADO_PAGE_CACHE_TTL_SECS", "cache.page.ttl_secs", DEFAULT_PAGE_CACHE_TTL_SECS as usize) as u64,
+            cover_cache_quota_bytes: pick_gb("LEGADO_COVER_CACHE_MAX_GB", "cache.cover.max_gb", DEFAULT_COVER_CACHE_QUOTA_GB),
             default_headers,
             static_dir,
             webview_fetch_cmd,
@@ -275,6 +286,9 @@ impl ServerConfig {
             "cover.self_heal".into(),
             self.cover_self_heal_enabled.to_string(),
         );
+        m.insert("cache.page.max_gb".into(), format_gb(self.page_cache_quota_bytes));
+        m.insert("cache.page.ttl_secs".into(), self.page_cache_ttl_secs.to_string());
+        m.insert("cache.cover.max_gb".into(), format_gb(self.cover_cache_quota_bytes));
         m
     }
 

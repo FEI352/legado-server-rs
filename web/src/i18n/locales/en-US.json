@@ -1158,7 +1158,13 @@
     "connectFailed": "Failed to connect to source",
     "failedToLoadToc": "Failed to load table of contents",
     "localImportLabel": "Local file",
-    "importFailedPrefix": "Import failed: {{reason}}"
+    "importFailedPrefix": "Import failed: {{reason}}",
+    "serverTotalCacheTitle": "Server Total Cache Quota (Pages / Covers / Media)",
+    "serverPageCache": "Page HTML Cache",
+    "serverCoverCache": "Cover Disk Cache",
+    "serverBookContentCache": "SQLite Text Cache",
+    "clearTransientCache": "Clear Page & Cover Cache",
+    "clearedTransientCache": "Cleared server page and cover cache"
   },
   "rules": {
     "title": "Replace Rules",

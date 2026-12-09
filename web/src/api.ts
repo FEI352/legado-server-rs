@@ -200,6 +200,22 @@ export type MangaImageStatus = 'pending' | 'ready' | 'failed'
 export type MangaImageItem = { index: number; key: string; status: MangaImageStatus; width?: number | null; height?: number | null }
 export type MangaChapterManifest = { sourceId: string; bookUrl: string; chapterUrl: string; title?: string | null; chapterIndex: number; total: number; ready: number; state: string; images: MangaImageItem[] }
 export type MangaCacheBookStat = { sourceId: string; bookUrl: string; name?: string | null; imageCount: number; totalBytes: number; chapterCount: number; readyChapterCount: number; pinned: boolean }
+export type ServerCacheOverview = {
+  pageBytes: number
+  pageQuotaBytes: number
+  pageCount: number
+  coverBytes: number
+  coverQuotaBytes: number
+  coverCount: number
+  mangaBytes: number
+  mangaQuotaBytes: number
+  audioBytes: number
+  audioQuotaBytes: number
+  bookContentBytes: number
+  totalBytes: number
+  totalQuotaBytes: number
+}
+
 export type MangaCacheStats = { totalBytes: number; quotaBytes: number; imageCount: number; diskBytes: number; books: MangaCacheBookStat[] }
 /** 预取受理结果（P2）：`queued=false` 不是错误（开关关了/区间为空）。目录未缓存时也会受理并自己去抓。 */
 export type MangaPrefetchResponse = { queued: boolean; chapters: number; reason?: string | null }
@@ -1011,6 +1027,9 @@ export const api = {
   updateBookGroup: (sourceId: string, bookUrl: string, groupName?: string | null) => request<BookshelfItem>('/api/bookshelf/group', { method: 'PUT', body: JSON.stringify({ sourceId, bookUrl, groupName }) }),
   batchBookshelf: (data: BookshelfBatchRequest) => request<{ affected: number }>('/api/bookshelf/batch', { method: 'POST', body: JSON.stringify(data) }),
   cover: (key: string) => `/api/covers/${encodeURIComponent(key)}`,
+  coverProxy: (url: string, sourceId?: string) => sourceId ? `/api/covers/proxy?url=${encodeURIComponent(url)}&sourceId=${encodeURIComponent(sourceId)}` : `/api/covers/proxy?url=${encodeURIComponent(url)}`,
+  serverCacheStats: () => request<ServerCacheOverview>('/api/cache/stats'),
+  clearTransientCache: () => request<{ ok: boolean; pagesRemoved: number; coversRemoved: number }>('/api/cache/transient', { method: 'DELETE' }),
   uploadCover: async (file: File): Promise<CoverUploadResponse> => {
     const formData = new FormData()
     formData.append('file', file, file.name)

@@ -1158,7 +1158,13 @@
     "connectFailed": "书源连接失败",
     "failedToLoadToc": "目录读取失败",
     "localImportLabel": "本地文件",
-    "importFailedPrefix": "导入失败：{{reason}}"
+    "importFailedPrefix": "导入失败：{{reason}}",
+    "serverTotalCacheTitle": "服务端总缓存配额（网页 / 封面 / 媒体）",
+    "serverPageCache": "网页加速缓存",
+    "serverCoverCache": "封面磁盘缓存",
+    "serverBookContentCache": "正文 SQLite 缓存",
+    "clearTransientCache": "清理网页与封面缓存",
+    "clearedTransientCache": "已清理服务端网页与封面缓存"
   },
   "rules": {
     "title": "替换净化规则",

@@ -23,7 +23,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
+use tokio::sync::Notify;
 
 #[derive(Debug, Clone)]
 pub struct CoverBookRef {
@@ -45,6 +46,9 @@ pub struct CoverCache {
     pub db: Database,
     pub client: reqwest::Client,
     written: Arc<DashMap<String, String>>,
+    proxy_dir: PathBuf,
+    quota_bytes: u64,
+    proxy_in_flight: Arc<DashMap<String, Arc<Notify>>>,
 }
 
 impl CoverCache {
@@ -55,12 +59,22 @@ impl CoverCache {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("cover client");
+        let proxy_dir = root.join("proxy");
+        let _ = fs::create_dir_all(&proxy_dir);
         Self {
             store: Arc::new(AtomicFileStore::new(root)),
             db,
             client,
             written: Arc::new(DashMap::new()),
+            proxy_dir,
+            quota_bytes: 512 * 1024 * 1024,
+            proxy_in_flight: Arc::new(DashMap::new()),
         }
+    }
+
+    pub fn with_quota_bytes(mut self, quota_bytes: u64) -> Self {
+        self.quota_bytes = quota_bytes;
+        self
     }
 
     pub fn file(&self, key: &str) -> Option<PathBuf> {
@@ -196,7 +210,7 @@ impl CoverCache {
         let mut cur = network_security::resolve_and_validate_safe_http_target(trimmed, "封面").ok()?;
         for _ in 0..=4 {
             let mut hmap = HeaderMap::new();
-            hmap.insert(reqwest::header::USER_AGENT, HeaderValue::from_static("LegadoServer/0.1"));
+            hmap.insert(reqwest::header::USER_AGENT, HeaderValue::from_static("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"));
             for (k, v) in headers {
                 if k.eq_ignore_ascii_case("host") || k.eq_ignore_ascii_case("content-length") {
                     continue;
@@ -239,6 +253,217 @@ impl CoverCache {
                 .ok();
         }
         None
+    }
+
+    pub async fn fetch_or_get_proxy(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+    ) -> Option<(Vec<u8>, String)> {
+        let trimmed = url.trim();
+        if trimmed.is_empty() || is_self_cover_reference(trimmed) {
+            return None;
+        }
+        let key = sha256_str(trimmed);
+        if let Some(hit) = self.read_proxy_file(&key) {
+            return Some(hit);
+        }
+
+        let waiter = match self.proxy_in_flight.entry(key.clone()) {
+            dashmap::mapref::entry::Entry::Occupied(occ) => Some(occ.get().clone()),
+            dashmap::mapref::entry::Entry::Vacant(vac) => {
+                vac.insert(Arc::new(Notify::new()));
+                None
+            }
+        };
+        if let Some(notify) = waiter {
+            let _ = tokio::time::timeout(Duration::from_secs(20), notify.notified()).await;
+            return self.read_proxy_file(&key);
+        }
+
+        struct ProxyGuard {
+            map: Arc<DashMap<String, Arc<Notify>>>,
+            key: String,
+        }
+        impl Drop for ProxyGuard {
+            fn drop(&mut self) {
+                if let Some((_, n)) = self.map.remove(&self.key) {
+                    n.notify_waiters();
+                }
+            }
+        }
+        let _guard = ProxyGuard {
+            map: self.proxy_in_flight.clone(),
+            key: key.clone(),
+        };
+
+        let mut cur = network_security::resolve_and_validate_safe_http_target(trimmed, "封面").ok()?;
+        for _ in 0..=4 {
+            let mut hmap = HeaderMap::new();
+            hmap.insert(
+                reqwest::header::USER_AGENT,
+                HeaderValue::from_static("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
+            );
+            let mut has_referer = false;
+            for (k, v) in headers {
+                if k.eq_ignore_ascii_case("host") || k.eq_ignore_ascii_case("content-length") {
+                    continue;
+                }
+                if k.eq_ignore_ascii_case("referer") {
+                    has_referer = true;
+                }
+                if let (Ok(hn), Ok(hv)) = (HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(v)) {
+                    hmap.insert(hn, hv);
+                }
+            }
+            if !has_referer {
+                if let Some(h) = cur.host_str() {
+                    if let Ok(hv) = HeaderValue::from_str(&format!("{}://{h}/", cur.scheme())) {
+                        hmap.insert(reqwest::header::REFERER, hv);
+                    }
+                }
+            }
+            let resp = self.client.get(cur.clone()).headers(hmap).send().await.ok()?;
+            if resp.status().is_redirection() {
+                let loc = resp.headers().get(reqwest::header::LOCATION)?.to_str().ok()?;
+                let next = cur.join(&crate::url_encoding::encode_illegal_url_chars(loc.trim())).ok()?;
+                network_security::validate_safe_http_url(&next, "封面").ok()?;
+                cur = next;
+                continue;
+            }
+            if !resp.status().is_success() {
+                return None;
+            }
+            let declared_ct = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(String::from);
+            let mut buf = Vec::new();
+            let mut stream = resp.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                let c = chunk.ok()?;
+                if buf.len() + c.len() > MAX_IMAGE_BYTES {
+                    return None;
+                }
+                buf.extend_from_slice(&c);
+            }
+            let bytes = decompress_gzip_if_needed(&buf, MAX_IMAGE_BYTES);
+            if bytes.is_empty() || !looks_like_image(&bytes) {
+                return None;
+            }
+            let ct = detect_image_content_type(&bytes)
+                .map(String::from)
+                .or_else(|| declared_ct.map(|s| s.split(';').next().unwrap_or(&s).trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "image/jpeg".to_string());
+            self.write_proxy_file(&key, &bytes, &ct);
+            let _ = self.run_gc(false);
+            return Some((bytes, ct));
+        }
+        None
+    }
+
+    fn read_proxy_file(&self, key: &str) -> Option<(Vec<u8>, String)> {
+        let img_p = self.proxy_dir.join(format!("{key}.img"));
+        let ct_p = self.proxy_dir.join(format!("{key}.ct"));
+        let bytes = fs::read(&img_p).ok()?;
+        let ct = fs::read_to_string(&ct_p)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| detect_image_content_type(&bytes).map(String::from))
+            .unwrap_or_else(|| "image/jpeg".to_string());
+        Some((bytes, ct))
+    }
+
+    fn write_proxy_file(&self, key: &str, bytes: &[u8], ct: &str) {
+        let _ = fs::create_dir_all(&self.proxy_dir);
+        let img_p = self.proxy_dir.join(format!("{key}.img"));
+        let img_tmp = self.proxy_dir.join(format!("{key}.img.part"));
+        let ct_p = self.proxy_dir.join(format!("{key}.ct"));
+        let _ = fs::write(&ct_p, ct.as_bytes());
+        if fs::write(&img_tmp, bytes).is_ok() {
+            let _ = fs::rename(&img_tmp, &img_p);
+        }
+    }
+
+    pub fn stats(&self) -> (u64, u64, usize) {
+        let mut total_bytes = 0u64;
+        let mut count = 0usize;
+        if let Ok(rd) = fs::read_dir(&self.store.root) {
+            for e in rd.flatten() {
+                if let Ok(m) = e.metadata() {
+                    if m.is_file() {
+                        total_bytes += m.len();
+                        count += 1;
+                    }
+                }
+            }
+        }
+        if let Ok(rd) = fs::read_dir(&self.proxy_dir) {
+            for e in rd.flatten() {
+                if let Ok(m) = e.metadata() {
+                    if m.is_file() {
+                        total_bytes += m.len();
+                        if e.path().extension().and_then(|s| s.to_str()) == Some("img") {
+                            count += 1;
+                        }
+                    }
+                }
+            }
+        }
+        (total_bytes, self.quota_bytes, count)
+    }
+
+    pub fn clear_proxy_cache(&self) -> usize {
+        let mut removed = 0usize;
+        if let Ok(rd) = fs::read_dir(&self.proxy_dir) {
+            for e in rd.flatten() {
+                if fs::remove_file(e.path()).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        removed
+    }
+
+    pub fn run_gc(&self, force: bool) -> usize {
+        if self.quota_bytes == 0 {
+            return 0;
+        }
+        let high = (self.quota_bytes as f64 * 0.95) as u64;
+        let low = (self.quota_bytes as f64 * 0.85) as u64;
+        let (mut total, _, _) = self.stats();
+        if !force && total <= high {
+            return 0;
+        }
+        let Ok(rd) = fs::read_dir(&self.proxy_dir) else {
+            return 0;
+        };
+        let mut items = Vec::new();
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|s| s.to_str()) == Some("img") {
+                if let Ok(m) = e.metadata() {
+                    items.push((p, m.len(), m.modified().unwrap_or(UNIX_EPOCH)));
+                }
+            }
+        }
+        items.sort_by_key(|x| x.2);
+        let mut evicted = 0usize;
+        for (p, len, _) in items {
+            if total <= low {
+                break;
+            }
+            let ct_p = p.with_extension("ct");
+            let _ = fs::remove_file(&ct_p);
+            if fs::remove_file(&p).is_ok() {
+                total = total.saturating_sub(len);
+                evicted += 1;
+            }
+        }
+        evicted
     }
 }
 
