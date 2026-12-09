@@ -54,6 +54,7 @@ pub struct UrlOptions {
     pub body: Option<String>,
     pub headers: Vec<(String, String)>,
     pub charset: Option<String>,
+    pub web_view: bool,
 }
 
 pub fn render_url(template: &str, keyword: &str, source_url: &str, page: i32) -> String {
@@ -114,6 +115,7 @@ pub fn split_url_options(value: &str) -> (String, Option<UrlOptions>) {
         .and_then(Value::as_str)
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    let web_view = obj.get("webView").and_then(Value::as_bool).unwrap_or(false);
     (
         url_part,
         Some(UrlOptions {
@@ -121,6 +123,7 @@ pub fn split_url_options(value: &str) -> (String, Option<UrlOptions>) {
             body,
             headers,
             charset,
+            web_view,
         }),
     )
 }
@@ -785,6 +788,7 @@ pub struct RuleRunner {
     pub db: Database,
     pub default_headers: Vec<(String, String)>,
     pub client: reqwest::Client,
+    pub webview_fetch_cmd: Option<String>,
 }
 
 impl RuleRunner {
@@ -799,7 +803,13 @@ impl RuleRunner {
             db,
             default_headers,
             client,
+            webview_fetch_cmd: None,
         }
+    }
+
+    pub fn with_webview_fetch_cmd(mut self, cmd: Option<String>) -> Self {
+        self.webview_fetch_cmd = cmd;
+        self
     }
 
     pub fn sandbox(&self) -> JsSandbox {
@@ -891,6 +901,15 @@ impl RuleRunner {
         let src_headers = extra_source_headers.unwrap_or(&[]);
         let merged = header_merger::resolve_headers(&self.default_headers, src_headers, url_headers);
 
+        if opts.map(|o| o.web_view).unwrap_or(false)
+            && method == reqwest::Method::GET
+            && self.webview_fetch_cmd.is_some()
+        {
+            if let Ok(html) = self.fetch_via_webview_cmd(cur_url.as_str(), source_id, &merged).await {
+                return Ok(html);
+            }
+        }
+
         for _hop in 0..=MAX_REDIRECTS {
             let mut hmap = HeaderMap::new();
             for (k, v) in &merged {
@@ -947,10 +966,6 @@ impl RuleRunner {
                     continue;
                 }
             }
-            if !status.is_success() {
-                return Err(RuleExecutionError(format!("上游返回 HTTP {}", status.as_u16())));
-            }
-
             let content_encoding = resp
                 .headers()
                 .get(reqwest::header::CONTENT_ENCODING)
@@ -975,10 +990,106 @@ impl RuleRunner {
 
             let raw_bytes = decompress_if_needed(&buf, &content_encoding);
             let charset = opts.and_then(|o| o.charset.as_deref()).or(header_charset.as_deref());
-            return Ok(decode_with_charset(&raw_bytes, charset));
+            let decoded = decode_with_charset(&raw_bytes, charset);
+
+            if is_waf_challenge(status.as_u16(), &decoded)
+                && method == reqwest::Method::GET
+                && self.webview_fetch_cmd.is_some()
+            {
+                if let Ok(html) = self.fetch_via_webview_cmd(cur_url.as_str(), source_id, &merged).await {
+                    return Ok(html);
+                }
+            }
+            if !status.is_success() {
+                return Err(RuleExecutionError(format!("上游返回 HTTP {}", status.as_u16())));
+            }
+            return Ok(decoded);
         }
 
         Err(RuleExecutionError("重定向次数超过上限".into()))
+    }
+
+
+    async fn fetch_via_webview_cmd(
+        &self,
+        url: &str,
+        source_id: &str,
+        merged_headers: &[(String, String)],
+    ) -> Result<String, RuleExecutionError> {
+        let Some(cmd_str) = self.webview_fetch_cmd.as_deref() else {
+            return Err(RuleExecutionError("未配置 WebView 抓取命令".into()));
+        };
+        let parts: Vec<String> = cmd_str.split_whitespace().map(String::from).collect();
+        if parts.is_empty() {
+            return Err(RuleExecutionError("WebView 抓取命令为空".into()));
+        }
+        let mut hdr_map = Map::new();
+        for (k, v) in merged_headers {
+            if !k.eq_ignore_ascii_case("cookie") {
+                hdr_map.insert(k.clone(), Value::String(v.clone()));
+            }
+        }
+        let cookie_header = if !source_id.is_empty() {
+            self.db.get_source_cookie(source_id, url)
+        } else {
+            String::new()
+        };
+        let payload = serde_json::json!({
+            "url": url,
+            "cookieHeader": cookie_header,
+            "headers": hdr_map,
+            "timeoutMs": 28000
+        })
+        .to_string();
+
+        use tokio::io::AsyncWriteExt;
+        let mut child = tokio::process::Command::new(&parts[0])
+            .args(&parts[1..])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| RuleExecutionError(format!("启动 WebView 助手失败: {e}")))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(payload.as_bytes()).await;
+            let _ = stdin.shutdown().await;
+        }
+        let out = tokio::time::timeout(Duration::from_secs(40), child.wait_with_output())
+            .await
+            .map_err(|_| RuleExecutionError("WebView 抓取超时".into()))?
+            .map_err(|e| RuleExecutionError(format!("WebView 抓取失败: {e}")))?;
+        if !out.status.success() {
+            let err_s = String::from_utf8_lossy(&out.stderr);
+            return Err(RuleExecutionError(format!("WebView 返回错误: {}", err_s.trim())));
+        }
+        let v: Value = serde_json::from_slice(&out.stdout)
+            .map_err(|e| RuleExecutionError(format!("WebView 返回非 JSON: {e}")))?;
+        if !source_id.is_empty() {
+            if let Some(arr) = v.get("cookies").and_then(Value::as_array) {
+                let mut by_dom: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+                for ck in arr {
+                    let name = ck.get("name").and_then(Value::as_str).unwrap_or("").trim();
+                    let val = ck.get("value").and_then(Value::as_str).unwrap_or("");
+                    let dom = ck.get("domain").and_then(Value::as_str).unwrap_or("").trim().trim_start_matches('.');
+                    if name.is_empty() || name == "x-waf-captcha-referer" {
+                        continue;
+                    }
+                    let target_dom = if dom.is_empty() { url } else { dom };
+                    by_dom.entry(target_dom.to_string()).or_default().push(format!("{name}={val}"));
+                }
+                for (dom, pairs) in by_dom {
+                    let target_u = if dom.starts_with("http") { dom } else { format!("https://{dom}/") };
+                    let _ = self.db.set_source_cookie(source_id, &target_u, &pairs.join("; "));
+                }
+            }
+        }
+        let html = v.get("html").and_then(Value::as_str).unwrap_or("").to_string();
+        if html.is_empty() || !v.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+            return Err(RuleExecutionError(
+                v.get("error").and_then(Value::as_str).unwrap_or("WebView 返回空页面").to_string(),
+            ));
+        }
+        Ok(html)
     }
 
     fn build_exec_context(&self, src_obj: &Map<String, Value>, source_key: &str, book: Option<BookContext>) -> JsExecutionContext {
@@ -1666,8 +1777,22 @@ impl RuleRunner {
         let mut ctx = self.build_exec_context(&obj, source_key, None);
         ctx.initial_login_info = login_data.clone();
 
-        let script = if trimmed == "login" || trimmed.starts_with("login(") {
-            format!("if (typeof login === 'function') {{ login.apply(this); }} else {{ {trimmed}; }}")
+        let http_login_url = obj
+            .get("loginUrl")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|u| u.to_ascii_lowercase().starts_with("http://") || u.to_ascii_lowercase().starts_with("https://"))
+            .map(String::from);
+
+        let is_default_login_call = trimmed.eq_ignore_ascii_case("login") || trimmed.starts_with("login(");
+        let script = if is_default_login_call {
+            if http_login_url.is_some() {
+                format!(
+                    "if (typeof login === 'function') {{ login.apply(this); }} else {{ '__LEGADO_NO_LOGIN_FN__'; }}"
+                )
+            } else {
+                format!("if (typeof login === 'function') {{ login.apply(this); }} else {{ {trimmed}; }}")
+            }
         } else {
             trimmed.to_string()
         };
@@ -1679,7 +1804,13 @@ impl RuleRunner {
         bindings.insert("bookSourceUrl".into(), Value::String(source_key.to_string()));
         bindings.insert("isLongClick".into(), Value::Bool(is_long_click));
 
-        let _ = sb.eval(&script, &bindings, &mut ctx);
+        let eval_res = sb.eval(&script, &bindings, &mut ctx);
+        if eval_res.as_deref().map(str::trim) == Some("__LEGADO_NO_LOGIN_FN__") {
+            if let Some(u) = http_login_url {
+                ctx.open_url = Some(u);
+                ctx.toast_messages.push("该书源未内置登录脚本，已为你打开登录网页".into());
+            }
+        }
         let is_inline_open = ctx
             .open_url
             .as_deref()
@@ -2219,8 +2350,42 @@ mod tests {
         assert_eq!(tracks[0].url, "https://ex.com/a.mp3");
         assert!(tracks[0].headers_json.as_deref().unwrap().contains("Referer"));
     }
+
+    #[test]
+    fn parses_webview_option_detects_waf_and_handles_url_only_login() {
+        let (_u, opts) = split_url_options(r#"https://www.qidian.com/so/{{key}}.html,{"webView":true}"#);
+        assert!(opts.unwrap().web_view);
+        assert!(is_waf_challenge(202, r#"<script src="/C2WF946J0/probe.js?v=vc1jasc"></script>"#));
+        assert!(is_waf_challenge(200, r#"<script>var seqid="abc__captcha"</script>"#));
+        assert!(!is_waf_challenge(200, "<html><body>正常页面正文</body></html>"));
+
+        let db = Database::open(&std::env::temp_dir().join(format!("legado_rr_login_{}.sqlite", std::process::id()))).unwrap();
+        let rr = RuleRunner::new(db, vec![]);
+        let src = r#"{"bookSourceName":"起点","bookSourceUrl":"https://www.qidian.com","loginUrl":"https://www.qidian.com/all/"}"#;
+        let res = rr.execute_login_action(src, "https://www.qidian.com", HashMap::new(), false);
+        assert!(res.error.is_none());
+        assert!(res.success);
+        assert_eq!(res.open_url.as_deref(), Some("https://www.qidian.com/all/"));
+    }
 }
 
+
+
+pub fn is_waf_challenge(status: u16, body: &str) -> bool {
+    if status == 202
+        && (body.contains("probe.js")
+            || body.contains("x-waf-captcha")
+            || body.contains("__TENCENT_CHAOS_VM"))
+    {
+        return true;
+    }
+    if (status == 200 || status == 403 || status == 503) && body.len() < 8192 {
+        if body.contains("__captcha") || (body.contains("/probe.js") && body.contains("var buid")) {
+            return true;
+        }
+    }
+    false
+}
 
 pub fn html_unescape(s: &str) -> String {
     s.replace("&nbsp;", " ")

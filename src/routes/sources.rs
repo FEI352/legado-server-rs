@@ -78,6 +78,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/sources/{id}/browser/page", get(browser_page))
         .route("/api/sources/{id}/browser/res", get(browser_res))
         .route("/api/sources/{id}/browser/submit", get(browser_submit_get).post(browser_submit_post))
+        .route("/api/sources/{id}/browser/js-cookie", options(options_login_cookie).post(browser_js_cookie))
         // Source groups
         .route("/api/source-groups", get(list_source_groups).delete(clear_source_group))
         .route("/api/source-groups/rename", put(rename_source_group))
@@ -682,6 +683,26 @@ async fn browser_submit_post(
             .fetch_proxied(&id, &t, &u, reqwest::Method::POST, Some(body.to_vec()), Some(ct), true, &prefix)
             .await,
     )
+}
+
+
+async fn browser_js_cookie(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    uri: Uri,
+    Json(req): Json<SourceLoginCookieUpdateRequest>,
+) -> Response {
+    let Some(t) = first_q(&uri, "t") else {
+        return api_error_raw(StatusCode::BAD_REQUEST, "missing_parameter", "缺少 t 参数");
+    };
+    if st.webview.resolve_ticket(&t, &id).is_none() {
+        return api_error_raw(StatusCode::UNAUTHORIZED, "browser_session_expired", "内置浏览器会话已失效");
+    }
+    let target_url = req.url.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(&id);
+    let count = st.db.set_source_cookie(&id, target_url, &req.cookie).unwrap_or(0) as i32;
+    let mut resp = Json(json!({ "ok": true, "count": count })).into_response();
+    resp.headers_mut().insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    resp
 }
 
 // ==================== Source Groups ====================

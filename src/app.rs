@@ -63,7 +63,8 @@ impl AppState {
         );
 
         let auth = AuthService::new(db.clone(), config.secure_cookies);
-        let runner = RuleRunner::new(db.clone(), config.default_headers.clone());
+        let runner = RuleRunner::new(db.clone(), config.default_headers.clone())
+            .with_webview_fetch_cmd(config.webview_fetch_cmd.clone());
         let cover_cache = CoverCache::new(config.cover_cache_dir.clone(), db.clone());
         let cover_backfill = CoverBackfillService::new(db.clone(), cover_cache.clone(), runner.clone());
         let image_cache = ImageCacheService::new(

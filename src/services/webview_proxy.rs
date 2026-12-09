@@ -476,9 +476,40 @@ fn rewrite_html(raw_html: &str, base_url: &str, proxy_prefix: &str, token: &str)
   try {{ Object.defineProperty(window, 'top', {{ get: function(){{ return window; }} }}); }} catch(e) {{}}
   try {{ Object.defineProperty(window, 'parent', {{ get: function(){{ return window; }} }}); }} catch(e) {{}}
   try {{ Object.defineProperty(window, 'frameElement', {{ get: function(){{ return null; }} }}); }} catch(e) {{}}
-  var _cookie = '';
-  try {{ Object.defineProperty(document, 'cookie', {{ get: function(){{ return _cookie; }}, set: function(v){{ _cookie = String(v); }} }}); }} catch(e) {{}}
   var BASE = {base_js}, PREFIX = {prefix_js}, TOKEN = {token_js};
+  var origFetch = window.fetch;
+  var _ckMap = Object.create(null);
+  function _readCookies() {{
+    var out = [];
+    for (var k in _ckMap) {{ if (Object.prototype.hasOwnProperty.call(_ckMap, k)) out.push(k + '=' + _ckMap[k]); }}
+    return out.join('; ');
+  }}
+  try {{
+    Object.defineProperty(document, 'cookie', {{
+      get: function(){{ return _readCookies(); }},
+      set: function(v){{
+        var s = String(v || '');
+        var semi = s.indexOf(';');
+        var pair = semi >= 0 ? s.slice(0, semi) : s;
+        var eq = pair.indexOf('=');
+        if (eq > 0) {{
+          var k = pair.slice(0, eq).trim();
+          var val = pair.slice(eq + 1).trim();
+          _ckMap[k] = val;
+          try {{
+            if (typeof origFetch === 'function') {{
+              origFetch(PREFIX + '/js-cookie?t=' + encodeURIComponent(TOKEN), {{
+                method: 'POST',
+                headers: {{ 'Content-Type': 'application/json' }},
+                body: JSON.stringify({{ cookie: k + '=' + val, url: BASE }}),
+                keepalive: true
+              }}).catch(function(){{}});
+            }}
+          }} catch(_) {{}}
+        }}
+      }}
+    }});
+  }} catch(e) {{}}
   function px(ep, u) {{
     try {{
       var abs = new URL(u, BASE).href;
@@ -487,7 +518,6 @@ fn rewrite_html(raw_html: &str, base_url: &str, proxy_prefix: &str, token: &str)
     }} catch(_) {{ return u; }}
   }}
   try {{ host && host.postMessage({{ source: 'legado-webview', type: 'navigated', url: BASE }}, '*'); }} catch(e) {{}}
-  var origFetch = window.fetch;
   if (origFetch) {{
     window.fetch = function(input, init) {{
       if (typeof input === 'string' && !input.startsWith(PREFIX)) input = px('res', input);

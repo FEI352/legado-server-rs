@@ -42,6 +42,7 @@ pub struct ServerConfig {
     pub cover_self_heal_enabled: bool,
     pub default_headers: Vec<(String, String)>,
     pub static_dir: Option<PathBuf>,
+    pub webview_fetch_cmd: Option<String>,
 }
 
 pub enum LoadResult {
@@ -188,6 +189,9 @@ impl ServerConfig {
 
         let static_dir = pick("LEGADO_STATIC_DIR", "server.static_dir")
             .map(|p| absolutize_path(Path::new(&p)));
+        let webview_fetch_cmd = pick("LEGADO_WEBVIEW_FETCH_CMD", "webview.fetch_cmd")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
 
         Ok(ServerConfig {
             host,
@@ -228,6 +232,7 @@ impl ServerConfig {
             cover_self_heal_enabled: pick_bool("LEGADO_COVER_SELFHEAL", "cover.self_heal", true),
             default_headers,
             static_dir,
+            webview_fetch_cmd,
         })
     }
 
