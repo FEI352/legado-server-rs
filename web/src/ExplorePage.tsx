@@ -195,18 +195,38 @@ export function ExplorePage({ onOpen }: ExplorePageProps) {
 
     setAddingShelfMap(prev => ({ ...prev, [key]: true }))
     try {
-      // 获取书籍详情以获取权威 tocUrl
-      const details = await api.details(book.sourceId, book.bookUrl)
+      // 若缓存命中则在 250ms 内顺带取到权威 tocUrl/高清封面，否则立即以当前卡片信息秒加书架并后台补齐
+      const fastDetails = await Promise.race([
+        api.details(book.sourceId, book.bookUrl).catch(() => null),
+        new Promise<null>(resolve => setTimeout(() => resolve(null), 250)),
+      ])
+      const initialName = isValidBookTitle(fastDetails?.name) ? fastDetails!.name.trim() : book.name
+      const initialAuthor = isValidAuthor(fastDetails?.author) ? fastDetails!.author.trim() : book.author
+      const initialCover = fastDetails?.coverUrl || book.coverUrl
       const saved = await api.addToBookshelf({
         sourceId: book.sourceId,
         bookUrl: book.bookUrl,
-        name: isValidBookTitle(details.name) ? details.name.trim() : book.name,
-        author: isValidAuthor(details.author) ? details.author.trim() : book.author,
-        tocUrl: details.tocUrl,
-        coverUrl: details.coverUrl || book.coverUrl,
+        name: initialName,
+        author: initialAuthor,
+        tocUrl: fastDetails?.tocUrl || book.bookUrl,
+        coverUrl: initialCover,
       })
       setShelfBooks(prev => [...prev, saved])
-      toast.success(t('shelf.addedToShelfToast', { name: book.name, defaultValue: `《${book.name}》已加入书架` }))
+      toast.success(t('shelf.addedToShelfToast', { name: initialName, defaultValue: `《${initialName}》已加入书架` }))
+      if (!fastDetails) {
+        void api.details(book.sourceId, book.bookUrl).then(det => {
+          if (det.tocUrl && det.tocUrl !== book.bookUrl) {
+            void api.addToBookshelf({
+              sourceId: book.sourceId,
+              bookUrl: book.bookUrl,
+              name: isValidBookTitle(det.name) ? det.name.trim() : initialName,
+              author: isValidAuthor(det.author) ? det.author.trim() : initialAuthor,
+              tocUrl: det.tocUrl,
+              coverUrl: det.coverUrl || initialCover,
+            }).catch(() => undefined)
+          }
+        }).catch(() => undefined)
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
       toast.error(msg)

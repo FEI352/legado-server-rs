@@ -34,6 +34,7 @@ pub struct ServerConfig {
     pub audio_cache_dir: PathBuf,
     pub page_cache_dir: PathBuf,
     pub initial_admin_password: Option<String>,
+    pub trusted_proxy_secret: Option<String>,
     pub secure_cookies: bool,
     pub audio_cache_quota_bytes: u64,
     pub max_global_audio_fetches: usize,
@@ -212,6 +213,7 @@ impl ServerConfig {
             audio_cache_dir: data_dir.join("audio"),
             page_cache_dir: data_dir.join("pages"),
             initial_admin_password: pick("ADMIN_PASSWORD", "auth.password"),
+            trusted_proxy_secret: pick("LEGADO_TRUSTED_PROXY_SECRET", "auth.trusted_proxy_secret").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
             secure_cookies: pick_bool("LEGADO_SECURE_COOKIES", "auth.secure_cookies", true),
             image_cache_quota_bytes: pick_gb(
                 "LEGADO_MANGA_CACHE_MAX_GB",

@@ -13,7 +13,7 @@ use crate::models::{
     MangaImageRecord, MangaPrefetchStatus,
 };
 use crate::network_security;
-use crate::rule_runner::RuleRunner;
+use crate::rule_runner::{RuleRunner, IS_BACKGROUND_FETCH};
 use crate::services::media_bytes::{
     decompress_gzip_if_needed, detect_image_content_type, looks_like_image, probe_image_size,
     validate_audio_bytes, MAX_AUDIO_BYTES, MAX_IMAGE_BYTES,
@@ -744,22 +744,26 @@ impl AudioCacheService {
 
 // ==================== Prefetch TOC Helper ====================
 
-pub fn read_cached_toc(db: &Database, source_id: &str, book_url: &str) -> Option<Vec<Chapter>> {
-    if let Ok(Some(chs)) = db.get_toc_cache(source_id, book_url) {
-        if !chs.is_empty() { return Some(chs); }
+pub fn read_cached_toc_with_age(db: &Database, source_id: &str, book_url: &str) -> Option<(Vec<Chapter>, i64)> {
+    if let Ok(Some((chs, age))) = db.get_toc_cache_with_age(source_id, book_url) {
+        if !chs.is_empty() { return Some((chs, age)); }
     }
     let alt = format!("{}/toc", book_url.trim_end_matches("/toc"));
-    if let Ok(Some(chs)) = db.get_toc_cache(source_id, &alt) {
-        if !chs.is_empty() { return Some(chs); }
+    if let Ok(Some((chs, age))) = db.get_toc_cache_with_age(source_id, &alt) {
+        if !chs.is_empty() { return Some((chs, age)); }
     }
     if let Ok(Some(shelf)) = db.get_shelf_book(source_id, book_url) {
         if !shelf.toc_url.is_empty() && shelf.toc_url != book_url {
-            if let Ok(Some(chs)) = db.get_toc_cache(source_id, &shelf.toc_url) {
-                if !chs.is_empty() { return Some(chs); }
+            if let Ok(Some((chs, age))) = db.get_toc_cache_with_age(source_id, &shelf.toc_url) {
+                if !chs.is_empty() { return Some((chs, age)); }
             }
         }
     }
     None
+}
+
+pub fn read_cached_toc(db: &Database, source_id: &str, book_url: &str) -> Option<Vec<Chapter>> {
+    read_cached_toc_with_age(db, source_id, book_url).map(|(chs, _)| chs)
 }
 
 pub async fn resolve_book_chapters(
@@ -860,10 +864,10 @@ impl BookCacheService {
         }
         let this = self.clone();
         let k_clone = key.clone();
-        let handle = tokio::spawn(async move {
+        let handle = tokio::spawn(IS_BACKGROUND_FETCH.scope(true, async move {
             this.run_book_cache(req).await;
             this.jobs.remove(&k_clone);
-        });
+        }));
         self.jobs.insert(key, handle.abort_handle());
         true
     }

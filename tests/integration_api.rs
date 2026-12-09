@@ -453,3 +453,63 @@ async fn live_websocket_search_stream_auth_and_lifecycle() {
     }
     assert_eq!(types, vec!["start", "done"]);
 }
+
+#[tokio::test]
+async fn trusted_proxy_sso_authenticates_and_blocks_spoofing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = BTreeMap::new();
+    env.insert("LEGADO_DATA_DIR".into(), tmp.path().display().to_string());
+    env.insert("ADMIN_PASSWORD".into(), "admin12345".into());
+    env.insert("LEGADO_SECURE_COOKIES".into(), "false".into());
+    env.insert("LEGADO_TRUSTED_PROXY_SECRET".into(), "proxy-secret-xyz".into());
+    let cfg = ServerConfig::from_sources(&BTreeMap::new(), &env).unwrap();
+    let st = AppState::initialize(cfg).unwrap();
+    let app = st.router();
+
+    // Spoofed secret must be rejected
+    let r_spoof = app.clone().oneshot(
+        Request::get("/api/bookshelf")
+            .header("X-Legado-Proxy-Email", "evil@example.com")
+            .header("X-Legado-Proxy-Secret", "wrong-secret")
+            .body(Body::empty())
+            .unwrap(),
+    ).await.unwrap();
+    assert_eq!(r_spoof.status(), StatusCode::UNAUTHORIZED);
+
+    // Valid trusted proxy auto-provisions session + CSRF on /api/auth/session
+    let r_sess = app.clone().oneshot(
+        Request::get("/api/auth/session")
+            .header("X-Legado-Proxy-Email", "user@ching.icu")
+            .header("X-Legado-Proxy-Secret", "proxy-secret-xyz")
+            .body(Body::empty())
+            .unwrap(),
+    ).await.unwrap();
+    assert_eq!(r_sess.status(), StatusCode::OK);
+    let sess_v = body_json(r_sess).await;
+    assert_eq!(sess_v["authenticated"], true);
+    assert!(!sess_v["csrfToken"].as_str().unwrap().is_empty());
+
+    // Write via trusted proxy + same-origin succeeds without manual password login
+    let r_write = app.clone().oneshot(
+        Request::post("/api/bookshelf/groups")
+            .header("X-Legado-Proxy-Email", "user@ching.icu")
+            .header("X-Legado-Proxy-Secret", "proxy-secret-xyz")
+            .header("Sec-Fetch-Site", "same-origin")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"name":"SSO分组"}"#))
+            .unwrap(),
+    ).await.unwrap();
+    assert_eq!(r_write.status(), StatusCode::CREATED);
+
+    // Cross-site write even with proxy header must be rejected
+    let r_csrf_block = app.clone().oneshot(
+        Request::post("/api/bookshelf/groups")
+            .header("X-Legado-Proxy-Email", "user@ching.icu")
+            .header("X-Legado-Proxy-Secret", "proxy-secret-xyz")
+            .header("Sec-Fetch-Site", "cross-site")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"name":"恶意分组"}"#))
+            .unwrap(),
+    ).await.unwrap();
+    assert_eq!(r_csrf_block.status(), StatusCode::FORBIDDEN);
+}

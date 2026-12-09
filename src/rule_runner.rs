@@ -965,83 +965,199 @@ pub fn clean_content(raw: &str, base_url: Option<&str>) -> String {
     restore_illustrations(lines, &slots)
 }
 
-struct WorkerProc {
-    stdin: tokio::process::ChildStdin,
-    stdout: tokio::io::BufReader<tokio::process::ChildStdout>,
-    child: tokio::process::Child,
-    next_id: u64,
+tokio::task_local! {
+    pub static IS_BACKGROUND_FETCH: bool;
+}
+
+pub fn is_background_fetch() -> bool {
+    IS_BACKGROUND_FETCH.try_with(|v| *v).unwrap_or(false)
+}
+
+struct WorkerJob {
+    payload: Map<String, Value>,
+    resp_tx: tokio::sync::oneshot::Sender<Result<Value, String>>,
+}
+
+struct WorkerDispatcher {
+    high_tx: tokio::sync::mpsc::UnboundedSender<WorkerJob>,
+    low_tx: tokio::sync::mpsc::UnboundedSender<WorkerJob>,
 }
 
 #[derive(Default)]
 pub struct WebViewWorker {
-    inner: tokio::sync::Mutex<Option<WorkerProc>>,
+    dispatcher: tokio::sync::Mutex<Option<(Vec<String>, WorkerDispatcher)>>,
     pub interactive_waiters: std::sync::atomic::AtomicUsize,
 }
 
 impl WebViewWorker {
-    async fn call_worker(&self, parts: &[String], payload_obj: &mut Map<String, Value>) -> Result<Value, String> {
+    fn spawn_dispatcher(parts: Vec<String>) -> WorkerDispatcher {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-        let mut guard = self.inner.lock().await;
+        let (high_tx, mut high_rx) = tokio::sync::mpsc::unbounded_channel::<WorkerJob>();
+        let (low_tx, mut low_rx) = tokio::sync::mpsc::unbounded_channel::<WorkerJob>();
 
-        for attempt in 0..2 {
-            if guard.is_none() {
-                let mut child = tokio::process::Command::new(&parts[0])
-                    .args(&parts[1..])
-                    .stdin(std::process::Stdio::piped())
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::null())
-                    .kill_on_drop(true)
-                    .spawn()
-                    .map_err(|e| format!("启动 WebView Worker 失败: {e}"))?;
-                let stdin = child.stdin.take().ok_or("WebView Worker stdin 缺失")?;
-                let stdout = BufReader::new(child.stdout.take().ok_or("WebView Worker stdout 缺失")?);
-                *guard = Some(WorkerProc { stdin, stdout, child, next_id: 1 });
-            }
+        tokio::spawn(async move {
+            let mut child_opt: Option<(
+                tokio::process::ChildStdin,
+                BufReader<tokio::process::ChildStdout>,
+                tokio::process::Child,
+                u64,
+            )> = None;
 
-            let proc = guard.as_mut().unwrap();
-            let req_id = proc.next_id;
-            proc.next_id = proc.next_id.wrapping_add(1);
-            payload_obj.insert("id".into(), Value::from(req_id));
-            let line = serde_json::to_string(payload_obj).unwrap() + "\n";
-
-            let write_res = proc.stdin.write_all(line.as_bytes()).await;
-            let flush_res = if write_res.is_ok() { proc.stdin.flush().await } else { write_res };
-            if flush_res.is_err() {
-                if let Some(mut old) = guard.take() {
-                    let _ = old.child.kill().await;
-                }
-                if attempt == 0 {
-                    continue;
-                }
-                return Err("WebView Worker 写入失败".into());
-            }
-
-            let mut resp_line = String::new();
-            let read_res = tokio::time::timeout(Duration::from_secs(45), proc.stdout.read_line(&mut resp_line)).await;
-            match read_res {
-                Ok(Ok(n)) if n > 0 => {
-                    match serde_json::from_str::<Value>(resp_line.trim()) {
-                        Ok(v) => return Ok(v),
-                        Err(e) => {
-                            if let Some(mut old) = guard.take() {
-                                let _ = old.child.kill().await;
-                            }
-                            return Err(format!("WebView Worker 返回非 JSON: {e}"));
+            loop {
+                let job = tokio::select! {
+                    biased;
+                    j = high_rx.recv() => {
+                        match j {
+                            Some(job) => job,
+                            None => break,
                         }
                     }
-                }
-                _ => {
-                    if let Some(mut old) = guard.take() {
-                        let _ = old.child.kill().await;
+                    j = low_rx.recv() => {
+                        match j {
+                            Some(job) => job,
+                            None => break,
+                        }
                     }
-                    if attempt == 0 {
-                        continue;
-                    }
-                    return Err("WebView Worker 响应超时或退出".into());
+                };
+
+                if job.resp_tx.is_closed() {
+                    continue;
                 }
+
+                let mut result: Result<Value, String> = Err("WebView Worker 不可用".into());
+                for attempt in 0..2 {
+                    if child_opt.is_none() {
+                        match tokio::process::Command::new(&parts[0])
+                            .args(&parts[1..])
+                            .stdin(std::process::Stdio::piped())
+                            .stdout(std::process::Stdio::piped())
+                            .stderr(std::process::Stdio::null())
+                            .kill_on_drop(true)
+                            .spawn()
+                        {
+                            Ok(mut child) => {
+                                if let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) {
+                                    child_opt = Some((stdin, BufReader::new(stdout), child, 1));
+                                } else {
+                                    let _ = child.kill().await;
+                                    result = Err("WebView Worker 管道创建失败".into());
+                                    break;
+                                }
+                            }
+                            Err(e) => {
+                                result = Err(format!("启动 WebView Worker 失败: {e}"));
+                                break;
+                            }
+                        }
+                    }
+
+                    let (stdin, stdout, child, next_id) = child_opt.as_mut().unwrap();
+                    let req_id = *next_id;
+                    *next_id = next_id.wrapping_add(1);
+                    let mut req_payload = job.payload.clone();
+                    req_payload.insert("id".into(), Value::from(req_id));
+                    let line = serde_json::to_string(&req_payload).unwrap() + "\n";
+
+                    let write_ok = stdin.write_all(line.as_bytes()).await.is_ok() && stdin.flush().await.is_ok();
+                    if !write_ok {
+                        if let Some((_, _, mut old_child, _)) = child_opt.take() {
+                            let _ = old_child.kill().await;
+                        }
+                        if attempt == 0 {
+                            continue;
+                        }
+                        result = Err("WebView Worker 写入失败".into());
+                        break;
+                    }
+
+                    // Exclusively owned stdout: read until matching req_id or timeout/EOF.
+                    // Even if caller cancels resp_rx, we NEVER leave an unread response in stdout!
+                    let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+                    let mut got_match = false;
+                    loop {
+                        let mut resp_line = String::new();
+                        let read_res = tokio::time::timeout_at(deadline, stdout.read_line(&mut resp_line)).await;
+                        match read_res {
+                            Ok(Ok(n)) if n > 0 => {
+                                match serde_json::from_str::<Value>(resp_line.trim()) {
+                                    Ok(v) => {
+                                        if v.get("id").and_then(Value::as_u64) == Some(req_id) {
+                                            result = Ok(v);
+                                            got_match = true;
+                                            break;
+                                        }
+                                        // Stale/out-of-sync line: keep draining until matching req_id
+                                        continue;
+                                    }
+                                    Err(e) => {
+                                        result = Err(format!("WebView Worker 返回非 JSON: {e}"));
+                                        if let Some((_, _, mut old_child, _)) = child_opt.take() {
+                                            let _ = old_child.kill().await;
+                                        }
+                                        break;
+                                    }
+                                }
+                            }
+                            _ => {
+                                let _ = child;
+                                if let Some((_, _, mut old_child, _)) = child_opt.take() {
+                                    let _ = old_child.kill().await;
+                                }
+                                result = Err("WebView Worker 响应超时或退出".into());
+                                break;
+                            }
+                        }
+                    }
+
+                    if got_match || attempt == 1 {
+                        break;
+                    }
+                }
+
+                let _ = job.resp_tx.send(result);
             }
-        }
-        Err("WebView Worker 不可用".into())
+
+            if let Some((_, _, mut old_child, _)) = child_opt.take() {
+                let _ = old_child.kill().await;
+            }
+        });
+
+        WorkerDispatcher { high_tx, low_tx }
+    }
+
+    async fn call_worker(
+        &self,
+        parts: &[String],
+        payload_obj: &Map<String, Value>,
+        interactive: bool,
+    ) -> Result<Value, String> {
+        let tx = {
+            let mut guard = self.dispatcher.lock().await;
+            let needs_init = match guard.as_ref() {
+                Some((p, d)) => p != parts || d.high_tx.is_closed() || d.low_tx.is_closed(),
+                None => true,
+            };
+            if needs_init {
+                *guard = Some((parts.to_vec(), Self::spawn_dispatcher(parts.to_vec())));
+            }
+            let (_, d) = guard.as_ref().unwrap();
+            if interactive {
+                d.high_tx.clone()
+            } else {
+                d.low_tx.clone()
+            }
+        };
+
+        let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();
+        tx.send(WorkerJob {
+            payload: payload_obj.clone(),
+            resp_tx,
+        })
+        .map_err(|_| "WebView Worker 队列已关闭".to_string())?;
+
+        resp_rx
+            .await
+            .map_err(|_| "WebView Worker 请求被取消".to_string())?
     }
 }
 
@@ -1053,6 +1169,7 @@ pub struct RuleRunner {
     pub webview_fetch_cmd: Option<String>,
     pub page_cache: PageCacheService,
     pub webview_worker: Arc<WebViewWorker>,
+    pub webview_sources: Arc<dashmap::DashSet<String>>,
 }
 
 impl RuleRunner {
@@ -1070,6 +1187,7 @@ impl RuleRunner {
             webview_fetch_cmd: None,
             page_cache: PageCacheService::in_memory(900),
             webview_worker: Arc::new(WebViewWorker::default()),
+            webview_sources: Arc::new(dashmap::DashSet::new()),
         }
     }
 
@@ -1081,6 +1199,13 @@ impl RuleRunner {
     pub fn with_page_cache(mut self, page_cache: PageCacheService) -> Self {
         self.page_cache = page_cache;
         self
+    }
+
+    pub fn is_webview_source(&self, source_id: &str, source_json: &str) -> bool {
+        if self.webview_sources.contains(source_id) {
+            return true;
+        }
+        source_json.contains("\"webView\": true") || source_json.contains("\"webView\":true")
     }
 
     pub fn sandbox(&self) -> JsSandbox {
@@ -1208,7 +1333,7 @@ impl RuleRunner {
             && method == reqwest::Method::GET
             && self.webview_fetch_cmd.is_some()
         {
-            return self.fetch_via_webview_cmd(cur_url.as_str(), source_id, &merged, true).await;
+            return self.fetch_via_webview_cmd(cur_url.as_str(), source_id, &merged, !is_background_fetch()).await;
         }
 
         for _hop in 0..=MAX_REDIRECTS {
@@ -1295,7 +1420,7 @@ impl RuleRunner {
 
             if is_waf_challenge(status.as_u16(), &decoded) {
                 if method == reqwest::Method::GET && self.webview_fetch_cmd.is_some() {
-                    return self.fetch_via_webview_cmd(cur_url.as_str(), source_id, &merged, true).await;
+                    return self.fetch_via_webview_cmd(cur_url.as_str(), source_id, &merged, !is_background_fetch()).await;
                 }
                 return Err(RuleExecutionError(format!("上游触发反爬/人机验证 (HTTP {})", status.as_u16())));
             }
@@ -1354,10 +1479,13 @@ impl RuleRunner {
         payload_obj.insert("headers".into(), Value::Object(hdr_map));
         payload_obj.insert("timeoutMs".into(), Value::from(28000));
 
+        if !source_id.is_empty() {
+            self.webview_sources.insert(source_id.to_string());
+        }
         let use_worker = parts.iter().any(|p| p.ends_with("cloak-worker.mjs"));
         let v: Value = if use_worker {
             self.webview_worker
-                .call_worker(&parts, &mut payload_obj)
+                .call_worker(&parts, &payload_obj, interactive)
                 .await
                 .map_err(RuleExecutionError)?
         } else {

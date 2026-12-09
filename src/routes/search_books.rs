@@ -9,8 +9,9 @@ use crate::models::{
     MangaPrefetchResponse, SearchRequest, SearchResult, SearchStreamEvent,
 };
 use crate::routes::sources::first_q;
+use crate::rule_runner::IS_BACKGROUND_FETCH;
 use crate::services::media_bytes::respond_file_range;
-use crate::services::media_cache::read_cached_toc;
+use crate::services::media_cache::{read_cached_toc, read_cached_toc_with_age};
 use axum::body::Body;
 use axum::extract::ws::{CloseFrame, Message as WsMsg, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
@@ -325,18 +326,34 @@ async fn book_chapters(State(st): State<AppState>, headers: HeaderMap, Json(req)
         }
         return api_error_response(StatusCode::NOT_FOUND, "not_found", "书源不存在", &headers);
     };
+    if let Some((cached, age_ms)) = read_cached_toc_with_age(&st.db, &req.source_id, &req.book_url) {
+        if age_ms > 5 * 60 * 1000 {
+            let db_bg = st.db.clone();
+            let runner_bg = st.runner.clone();
+            let src_json = src.json.clone();
+            let sid = req.source_id.clone();
+            let burl = req.book_url.clone();
+            let bctx_bg = BookContext::from_db(&db_bg, &sid, &burl);
+            tokio::spawn(IS_BACKGROUND_FETCH.scope(true, async move {
+                if let Ok(Ok(chs)) = tokio::time::timeout(
+                    Duration::from_secs(35),
+                    runner_bg.chapters(&src_json, &burl, Some(bctx_bg)),
+                ).await {
+                    if !chs.is_empty() {
+                        let _ = db_bg.save_toc_cache(&sid, &burl, &chs);
+                    }
+                }
+            }));
+        }
+        return Json(cached).into_response();
+    }
     let bctx = BookContext::from_db(&st.db, &req.source_id, &req.book_url);
-    let has_cached_toc = read_cached_toc(&st.db, &req.source_id, &req.book_url).is_some();
-    let toc_timeout = Duration::from_secs(if has_cached_toc { 20 } else { 40 });
-    let fresh = tokio::time::timeout(toc_timeout, st.runner.chapters(&src.json, &req.book_url, Some(bctx))).await;
+    let fresh = tokio::time::timeout(Duration::from_secs(40), st.runner.chapters(&src.json, &req.book_url, Some(bctx))).await;
     if let Ok(Ok(chs)) = fresh {
         if !chs.is_empty() {
             let _ = st.db.save_toc_cache(&req.source_id, &req.book_url, &chs);
             return Json(chs).into_response();
         }
-    }
-    if let Some(cached) = read_cached_toc(&st.db, &req.source_id, &req.book_url) {
-        return Json(cached).into_response();
     }
     let fb = st.db.get_cached_chapters_fallback(&req.source_id, &req.book_url).unwrap_or_default();
     if !fb.is_empty() { return Json(fb).into_response(); }

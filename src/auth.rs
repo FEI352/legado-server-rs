@@ -24,10 +24,14 @@ struct Attempt {
     until: Option<Instant>,
 }
 
+pub const PROXY_EMAIL_HEADER: &str = "X-Legado-Proxy-Email";
+pub const PROXY_SECRET_HEADER: &str = "X-Legado-Proxy-Secret";
+
 #[derive(Clone)]
 pub struct AuthService {
     pub db: Database,
     pub secure_cookies: bool,
+    pub trusted_proxy_secret: Option<String>,
     attempts: Arc<DashMap<String, Attempt>>,
     basic_cache: Arc<DashMap<String, Instant>>,
 }
@@ -37,9 +41,31 @@ impl AuthService {
         Self {
             db,
             secure_cookies,
+            trusted_proxy_secret: None,
             attempts: Arc::new(DashMap::new()),
             basic_cache: Arc::new(DashMap::new()),
         }
+    }
+
+    pub fn with_trusted_proxy_secret(mut self, secret: Option<String>) -> Self {
+        self.trusted_proxy_secret = secret.filter(|s| !s.trim().is_empty());
+        self
+    }
+
+    pub fn trusted_proxy_user(&self, headers: &HeaderMap) -> Option<String> {
+        let expected = self.trusted_proxy_secret.as_deref()?;
+        let provided = headers
+            .get(PROXY_SECRET_HEADER)
+            .and_then(|v| v.to_str().ok())?;
+        if !const_time_eq(expected.as_bytes(), provided.as_bytes()) {
+            return None;
+        }
+        let email = headers
+            .get(PROXY_EMAIL_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+        Some(email.to_string())
     }
 
     pub fn extract_session_id(headers: &HeaderMap) -> Option<String> {
@@ -85,28 +111,50 @@ impl AuthService {
     }
 
     pub fn require_session(&self, headers: &HeaderMap, csrf_required: bool) -> Result<UserSession, Response> {
-        let Some(sid) = Self::extract_session_id(headers) else {
-            return Err(self.unauth_response(headers));
-        };
-        let csrf = self.db.csrf_for(&sid).ok().flatten();
-        let Some(expected_csrf) = csrf else {
-            return Err(self.unauth_response(headers));
-        };
-        if csrf_required {
-            let provided = headers
-                .get(CSRF_HEADER)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("");
-            if provided != expected_csrf {
-                return Err(api_error_response(
-                    StatusCode::FORBIDDEN,
-                    "csrf_invalid",
-                    "请求验证失败",
-                    headers,
-                ));
+        if let Some(sid) = Self::extract_session_id(headers) {
+            if let Some(expected_csrf) = self.db.csrf_for(&sid).ok().flatten() {
+                if csrf_required {
+                    let provided = headers
+                        .get(CSRF_HEADER)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    if provided != expected_csrf {
+                        if self.trusted_proxy_user(headers).is_some() && is_same_origin_request(headers) {
+                            return Ok(UserSession { id: sid });
+                        }
+                        return Err(api_error_response(
+                            StatusCode::FORBIDDEN,
+                            "csrf_invalid",
+                            "请求验证失败",
+                            headers,
+                        ));
+                    }
+                }
+                return Ok(UserSession { id: sid });
             }
         }
-        Ok(UserSession { id: sid })
+        if self.trusted_proxy_user(headers).is_some() {
+            if csrf_required {
+                let provided = headers
+                    .get(CSRF_HEADER)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("");
+                let csrf_ok = (!provided.is_empty() && self.db.has_valid_csrf_token(provided).unwrap_or(false))
+                    || is_same_origin_request(headers);
+                if !csrf_ok {
+                    return Err(api_error_response(
+                        StatusCode::FORBIDDEN,
+                        "csrf_invalid",
+                        "请求验证失败",
+                        headers,
+                    ));
+                }
+            }
+            return Ok(UserSession {
+                id: "trusted-proxy".into(),
+            });
+        }
+        Err(self.unauth_response(headers))
     }
 
     fn unauth_response(&self, headers: &HeaderMap) -> Response {
@@ -116,6 +164,9 @@ impl AuthService {
     }
 
     pub fn has_websocket_session(&self, headers: &HeaderMap, csrf_token: Option<&str>) -> bool {
+        if self.trusted_proxy_user(headers).is_some() {
+            return true;
+        }
         let Some(tok) = csrf_token.filter(|s| !s.trim().is_empty()) else {
             return false;
         };
@@ -219,13 +270,33 @@ pub fn auth_router(auth: AuthService) -> Router {
         .with_state(auth)
 }
 
-async fn get_session(State(auth): State<AuthService>, headers: HeaderMap) -> impl IntoResponse {
-    let csrf = AuthService::extract_session_id(&headers)
-        .and_then(|sid| auth.db.csrf_for(&sid).ok().flatten());
+async fn get_session(State(auth): State<AuthService>, headers: HeaderMap) -> Response {
+    if let Some(csrf) = AuthService::extract_session_id(&headers)
+        .and_then(|sid| auth.db.csrf_for(&sid).ok().flatten())
+    {
+        return Json(SessionResponse {
+            authenticated: true,
+            csrf_token: Some(csrf),
+        })
+        .into_response();
+    }
+    if auth.trusted_proxy_user(&headers).is_some() {
+        if let Ok((session, csrf)) = auth.db.create_session() {
+            let mut resp = Json(SessionResponse {
+                authenticated: true,
+                csrf_token: Some(csrf),
+            })
+            .into_response();
+            resp.headers_mut()
+                .append(SET_COOKIE, auth.build_session_cookie(&session.id));
+            return resp;
+        }
+    }
     Json(SessionResponse {
-        authenticated: csrf.is_some(),
-        csrf_token: csrf,
+        authenticated: false,
+        csrf_token: None,
     })
+    .into_response()
 }
 
 struct PeerIp(String);
@@ -306,4 +377,45 @@ async fn post_logout(State(auth): State<AuthService>, headers: HeaderMap) -> Res
     resp.headers_mut()
         .append(SET_COOKIE, auth.build_clear_cookie());
     resp
+}
+
+fn const_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn is_same_origin_request(headers: &HeaderMap) -> bool {
+    if let Some(sfs) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+        let low = sfs.trim().to_ascii_lowercase();
+        if low == "same-origin" || low == "none" {
+            return true;
+        }
+        if low == "cross-site" {
+            return false;
+        }
+    }
+    let host = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .map(|h| h.split(':').next().unwrap_or(h).trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    if host.is_empty() {
+        return false;
+    }
+    for hname in ["origin", "referer"] {
+        if let Some(val) = headers.get(hname).and_then(|v| v.to_str().ok()) {
+            if let Ok(u) = url::Url::parse(val.trim()) {
+                if let Some(uh) = u.host_str() {
+                    return uh.eq_ignore_ascii_case(&host);
+                }
+            }
+        }
+    }
+    false
 }

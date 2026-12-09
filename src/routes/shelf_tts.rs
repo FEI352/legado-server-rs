@@ -140,11 +140,16 @@ async fn save_bookshelf(State(st): State<AppState>, headers: HeaderMap, Json(req
         Err(e) => return api_error_raw(StatusCode::BAD_REQUEST, "invalid_bookshelf", e.to_string()),
     };
     if item.book_kind == "novel" && !BookKind::is_local_ref(Some(&item.source_id), Some(&item.book_url)) {
+        let is_wv = st.db.get_source(&item.source_id).ok().flatten()
+            .map(|s| st.runner.is_webview_source(&item.source_id, &s.json))
+            .unwrap_or(false);
         st.book_cache.enqueue(CachedBookRequest {
             source_id: item.source_id.clone(),
             book_url: item.book_url.clone(),
             toc_url: item.toc_url.clone(),
-            start_index: None, end_index: None, count: None,
+            start_index: None,
+            end_index: None,
+            count: if is_wv { Some(5) } else { None },
         });
     }
     if item.cover_key.is_none() && item.cover_url.is_some() {

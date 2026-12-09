@@ -602,12 +602,27 @@ async function webDavWrite(path: string, init: RequestInit): Promise<void> {
 let csrfToken: string | null = null
 export const setCsrfToken = (token: string | null) => { csrfToken = token }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, retriedAuth = false): Promise<T> {
   const headers = new Headers(init.headers)
   if (init.body) headers.set('Content-Type', 'application/json')
   if (init.method && !['GET', 'HEAD'].includes(init.method)) headers.set('X-CSRF-Token', csrfToken ?? '')
   headers.set('Accept-Language', getCurrentLocale())
   const response = await fetch(path, { ...init, headers, credentials: 'same-origin' })
+  if (
+    response.status === 401 &&
+    !retriedAuth &&
+    path !== '/api/auth/login' &&
+    path !== '/api/auth/session'
+  ) {
+    const sRes = await fetch('/api/auth/session', { credentials: 'same-origin' }).catch(() => null)
+    if (sRes && sRes.ok) {
+      const sData = await sRes.json().catch(() => null) as { authenticated?: boolean; csrfToken?: string } | null
+      if (sData?.authenticated) {
+        csrfToken = sData.csrfToken ?? csrfToken
+        return request<T>(path, init, true)
+      }
+    }
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => ({ message: response.statusText })) as { message?: string }
     throw new Error(body.message ?? i18n.t('toast.requestFailed', '请求失败'))

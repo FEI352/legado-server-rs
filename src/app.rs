@@ -63,7 +63,8 @@ impl AppState {
             &config.cover_cache_dir,
         );
 
-        let auth = AuthService::new(db.clone(), config.secure_cookies);
+        let auth = AuthService::new(db.clone(), config.secure_cookies)
+            .with_trusted_proxy_secret(config.trusted_proxy_secret.clone());
         let page_cache = PageCacheService::new(
             Some(config.page_cache_dir.clone()),
             config.page_cache_quota_bytes,

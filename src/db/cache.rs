@@ -18,16 +18,27 @@ impl Database {
     }
 
     pub fn get_toc_cache(&self, source_id: &str, toc_url: &str) -> DbResult<Option<Vec<Chapter>>> {
-        let raw: Option<String> = self.read(|db| {
+        Ok(self.get_toc_cache_with_age(source_id, toc_url)?.map(|(chs, _)| chs))
+    }
+
+    pub fn get_toc_cache_with_age(&self, source_id: &str, toc_url: &str) -> DbResult<Option<(Vec<Chapter>, i64)>> {
+        let row: Option<(String, i64)> = self.read(|db| {
             Ok(db
                 .query_row(
-                    "select chapters_json from book_toc_cache where source_id = ?1 and toc_url = ?2",
+                    "select chapters_json, updated_at from book_toc_cache where source_id = ?1 and toc_url = ?2",
                     params![source_id, toc_url],
-                    |r| r.get(0),
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
                 )
                 .optional()?)
         })?;
-        Ok(raw.and_then(|s| serde_json::from_str::<Vec<Chapter>>(&s).ok()))
+        let Some((raw, updated_at)) = row else {
+            return Ok(None);
+        };
+        let Some(chs) = serde_json::from_str::<Vec<Chapter>>(&raw).ok() else {
+            return Ok(None);
+        };
+        let age_ms = (now_ms() - updated_at).max(0);
+        Ok(Some((chs, age_ms)))
     }
 
     pub fn save_toc_cache(&self, source_id: &str, toc_url: &str, chapters: &[Chapter]) -> DbResult<()> {
