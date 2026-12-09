@@ -475,7 +475,7 @@ impl NodeValue {
             }
             let joined = matched
                 .into_iter()
-                .map(|e| e.text().collect::<String>().trim().to_string())
+                .map(|e| element_text_without_review(e).trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n");
@@ -632,6 +632,32 @@ fn is_extractor_token(tok: &str) -> bool {
     )
 }
 
+
+fn element_text_without_review(el: ElementRef<'_>) -> String {
+    let mut out = String::new();
+    let mut skip_depth: Option<usize> = None;
+    for node in el.descendants() {
+        let depth = node.ancestors().count();
+        if let Some(sd) = skip_depth {
+            if depth > sd {
+                continue;
+            }
+            skip_depth = None;
+        }
+        match node.value() {
+            scraper::node::Node::Text(t) => out.push_str(t.text.as_ref()),
+            scraper::node::Node::Element(e) => {
+                let cls = e.attr("class").unwrap_or("");
+                if cls.split_whitespace().any(|c| c.starts_with("review")) {
+                    skip_depth = Some(depth);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 fn extract_from_elements(elements: &[ElementRef<'_>], last_seg: &str) -> Option<String> {
     let raw_mode = last_seg.split("##").next().unwrap_or(last_seg).trim();
     let mode = if raw_mode.is_empty() { "text" } else { raw_mode };
@@ -639,7 +665,7 @@ fn extract_from_elements(elements: &[ElementRef<'_>], last_seg: &str) -> Option<
     for el in elements {
         let v = match mode {
             "html" => el.inner_html(),
-            "text" => el.text().collect::<String>().trim().to_string(),
+            "text" => element_text_without_review(el.clone()).trim().to_string(),
             "textNodes" | "textNode" => el
                 .children()
                 .filter_map(|c| c.value().as_text().map(|t| t.text.as_ref()))
@@ -2883,6 +2909,15 @@ mod tests {
         assert_eq!(
             jdoc.eval_rule("$.data.title@js:result.toUpperCase()", &sb, &mut ctx, Some(json), "https://ex.com").as_deref(),
             Some("HELLO WORLD")
+        );
+
+        // 起点正文段落内嵌本章说计数 review 子树，@text 提取必须结构性跳过，
+        // 不能把计数粘到段落尾巴上（正文中合法的数字结尾不受影响）。
+        let chapter_html = r#"<div class="content"><p><span class="content-text">【嗨嗨嗨！来了奥！】</span><span class="review" data-type="hot"><span class="review-icon"></span><span class="review-count">11</span></span></p><p><span class="content-text">第二段正文11451</span><span class="review"><span class="review-count">1</span></span></p></div>"#;
+        let cdoc = NodeValue::document(chapter_html);
+        assert_eq!(
+            cdoc.eval_rule(".content@p@text", &sb, &mut ctx, Some(chapter_html), "https://www.qidian.com").as_deref(),
+            Some("【嗨嗨嗨！来了奥！】\n第二段正文11451")
         );
     }
 

@@ -25,6 +25,22 @@ export const defaultSearchFilters: SearchFilters = {
   sortMode: 'smart',
 }
 
+/**
+ * 阅读场景下展示章节标题时，去掉书源规则硬塞进目录标题的装饰。
+ * 起点源的 ruleToc 会把免费章包装成 `💮〖<标题><填充空格>〗💮`、VIP 章换成 `💎`，
+ * 直接当正文标题渲染会满屏花朵和空格。只剥装饰层，保留 💎 前缀标示 VIP 锁定章节。
+ */
+export function displayChapterTitle(raw: string | null | undefined): string {
+  if (!raw) return ''
+  let t = raw.trim()
+  const isVip = /^\u{1F48E}/u.test(t)
+  const wrapped = t.match(/^(?:[\u{1F4AE}\u{1F48E}\u{1F3EE}]\s*)?[\u3016\u3010\u300E\u300C](.*)[\u3017\u3011\u300F\u300D]\s*(?:[\u{1F4AE}\u{1F48E}\u{1F3EE}]\s*)?$/su)
+  if (wrapped) t = wrapped[1]
+  t = t.replace(/^[\u{1F4AE}\u{1F48E}\u{1F3EE}\s]+|[\u{1F4AE}\u{1F48E}\u{1F3EE}\s]+$/gu, '')
+  t = t.trim().replace(/\s{2,}/g, ' ')
+  return isVip && t ? `\u{1F48E}${t}` : t
+}
+
 export function cleanTitle(raw: string): string {
   if (!raw) return ''
   let cleaned = raw.trim()

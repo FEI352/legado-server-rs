@@ -149,7 +149,7 @@ async fn save_bookshelf(State(st): State<AppState>, headers: HeaderMap, Json(req
             toc_url: item.toc_url.clone(),
             start_index: None,
             end_index: None,
-            count: if is_wv { Some(5) } else { None },
+            count: if is_wv { Some(5) } else { Some(30) },
         });
     }
     if item.cover_key.is_none() && item.cover_url.is_some() {

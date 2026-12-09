@@ -899,13 +899,26 @@ impl BookCacheService {
                 return;
             }
         };
-        let total = chapters.len() as i32;
-        let _ = self.db.begin_book_cache(&req.source_id, &req.book_url, total);
-
         let start = req.start_index.unwrap_or(0).max(0) as usize;
+        // 自动缓存（上架/调度器/重启续跑，count=None）默认只预取 30 章，WAF 源只预取 5 章；
+        // 用户手动“全本缓存”走前端显式 count=全章数，不受此上限影响。
+        let effective_count = req.count.or_else(|| {
+            if req.end_index.is_some() {
+                None
+            } else {
+                let is_wv = self
+                    .db
+                    .get_source(&req.source_id)
+                    .ok()
+                    .flatten()
+                    .map(|s| self.runner.is_webview_source(&req.source_id, &s.json))
+                    .unwrap_or(false);
+                Some(if is_wv { 5 } else { 30 })
+            }
+        });
         let end_exc = if let Some(ei) = req.end_index {
             ((ei + 1).max(0) as usize).min(chapters.len())
-        } else if let Some(cnt) = req.count {
+        } else if let Some(cnt) = effective_count {
             (start + cnt.max(0) as usize).min(chapters.len())
         } else {
             chapters.len()
@@ -917,6 +930,8 @@ impl BookCacheService {
             .take(end_exc.saturating_sub(start))
             .filter(|c| !already.contains(&c.url))
             .collect();
+        let planned_total = (already.len() + todo.len()) as i32;
+        let _ = self.db.begin_book_cache(&req.source_id, &req.book_url, planned_total);
 
         let book_name = self.db.cache_book_name(&req.source_id, &req.book_url);
         let book_ctx = BookContext::from_db(&self.db, &req.source_id, &req.book_url);

@@ -12,7 +12,7 @@ import { AudiobookPlayerScreen } from './AudiobookPlayerScreen'
 import { loadReaderSettings, ReaderSettings, ReaderTheme, saveReaderSettings } from './readerSettings'
 import { syncPwaThemeColor } from './pwaThemeSync'
 import { AppHeader } from './AppHeader'
-import { cleanAuthor, cleanTitle, defaultSearchFilters, filterSearchGroups, isExactMatch, isPopularMatch, SearchFilters, SearchGroup, SortMode } from './searchFilters'
+import { cleanAuthor, cleanTitle, defaultSearchFilters, filterSearchGroups, isExactMatch, isPopularMatch, SearchFilters, SearchGroup, SortMode, displayChapterTitle } from './searchFilters'
 import { groupSearchResults, searchStore, SourceChoice, SourceChoiceStatus, useSearchStore } from './searchStore'
 import { SourceSwitchModal } from './SourceSwitchModal'
 import { GlobalSearchModal } from './GlobalSearchModal'
@@ -490,7 +490,7 @@ function BookDetailModal({
                   key={item.url}
                   onClick={() => handleOpenReader(item.index)}
                 >
-                  <span>{item.title}</span>
+                  <span>{displayChapterTitle(item.title)}</span>
                   {item.index === resumeIndex && book.progress && <small>{t('shelf.lastReadTag', '上次阅读')}</small>}
                 </button>
               ))}
