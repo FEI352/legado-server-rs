@@ -9,6 +9,7 @@ use md5::{Digest as Md5Digest, Md5};
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use rquickjs::{Context, Function, Runtime};
+use scraper::{Html, Selector};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -262,6 +263,56 @@ impl JsSandbox {
             }
 
             {
+                let f_sel = Function::new(ctx.clone(), |html: String, css: String| -> String {
+                    let doc = if html.trim_start().to_ascii_lowercase().starts_with("<!doctype")
+                        || html.trim_start().to_ascii_lowercase().starts_with("<html")
+                    {
+                        Html::parse_document(&html)
+                    } else {
+                        Html::parse_fragment(&html)
+                    };
+                    let Ok(sel) = Selector::parse(css.trim()) else {
+                        return "[]".into();
+                    };
+                    let items: Vec<String> = doc.root_element().select(&sel).map(|e| e.html()).collect();
+                    serde_json::to_string(&items).unwrap_or_else(|_| "[]".into())
+                }).map_err(|e| e.to_string())?;
+                let f_txt = Function::new(ctx.clone(), |html: String| -> String {
+                    let doc = Html::parse_fragment(&html);
+                    doc.root_element().text().collect::<String>().trim().to_string()
+                }).map_err(|e| e.to_string())?;
+                let f_htm = Function::new(ctx.clone(), |html: String| -> String {
+                    let doc = Html::parse_fragment(&html);
+                    let mut els = doc.root_element().children().filter_map(scraper::ElementRef::wrap);
+                    if let Some(first) = els.next() {
+                        if els.next().is_none() {
+                            return first.inner_html();
+                        }
+                    }
+                    doc.root_element().inner_html()
+                }).map_err(|e| e.to_string())?;
+                let f_att = Function::new(ctx.clone(), |html: String, name: String| -> String {
+                    let doc = Html::parse_fragment(&html);
+                    let key = name.trim();
+                    if key.is_empty() {
+                        return String::new();
+                    }
+                    for child in doc.root_element().children() {
+                        if let Some(el) = scraper::ElementRef::wrap(child) {
+                            if let Some(val) = el.value().attr(key) {
+                                return val.to_string();
+                            }
+                        }
+                    }
+                    String::new()
+                }).map_err(|e| e.to_string())?;
+                globals.set("__host_dom_select", f_sel).map_err(|e| e.to_string())?;
+                globals.set("__host_dom_text", f_txt).map_err(|e| e.to_string())?;
+                globals.set("__host_dom_html", f_htm).map_err(|e| e.to_string())?;
+                globals.set("__host_dom_attr", f_att).map_err(|e| e.to_string())?;
+            }
+
+            {
                 let c_ref = shared_ctx.clone();
                 let db_ref = db_opt.clone();
                 let sid = resolved_source_id.clone();
@@ -486,8 +537,58 @@ const JS_BOOTSTRAP_PRELUDE: &str = r#"
   const init = JSON.parse(__LEGADO_INIT__);
   delete globalThis.__LEGADO_INIT__;
 
+  function defHidden(obj, key, fn) {
+    Object.defineProperty(obj, key, { value: fn, enumerable: false, configurable: true, writable: true });
+  }
+  function wrapElement(outerHtml) {
+    const h = String(outerHtml || '');
+    const obj = {};
+    defHidden(obj, 'toString', function() { return h; });
+    defHidden(obj, 'valueOf', function() { return h; });
+    defHidden(obj, 'outerHtml', function() { return h; });
+    defHidden(obj, 'html', function() { return __host_dom_html(h); });
+    defHidden(obj, 'text', function() { return __host_dom_text(h); });
+    defHidden(obj, 'ownText', function() { return __host_dom_text(h); });
+    defHidden(obj, 'attr', function(k) { return __host_dom_attr(h, String(k || '')); });
+    defHidden(obj, 'select', function(css) {
+      let arr = [];
+      try { arr = JSON.parse(__host_dom_select(h, String(css || ''))); } catch (_) {}
+      return wrapElements(arr);
+    });
+    return obj;
+  }
+  function wrapElements(htmlArr) {
+    const list = (Array.isArray(htmlArr) ? htmlArr : []).map(wrapElement);
+    defHidden(list, 'toString', function() { return list.map(function(e) { return e.toString(); }).join('\n'); });
+    defHidden(list, 'outerHtml', function() { return list.toString(); });
+    defHidden(list, 'html', function() { return list.map(function(e) { return e.html(); }).join('\n'); });
+    defHidden(list, 'text', function() { return list.map(function(e) { return e.text(); }).filter(Boolean).join(' ').trim(); });
+    defHidden(list, 'attr', function(k) { return list.length ? list[0].attr(k) : ''; });
+    defHidden(list, 'first', function() { return list.length ? list[0] : null; });
+    defHidden(list, 'eq', function(i) { return list[i] ? wrapElements([list[i].toString()]) : wrapElements([]); });
+    defHidden(list, 'size', function() { return list.length; });
+    defHidden(list, 'select', function(css) {
+      const merged = [];
+      const q = String(css || '');
+      for (let i = 0; i < list.length; i++) {
+        try {
+          const sub = JSON.parse(__host_dom_select(list[i].toString(), q));
+          for (let j = 0; j < sub.length; j++) merged.push(sub[j]);
+        } catch (_) {}
+      }
+      return wrapElements(merged);
+    });
+    return list;
+  }
+
   for (const [k, v] of Object.entries(init.bindings || {})) {
-    globalThis[k] = v;
+    if (k === '__legado_elements' && Array.isArray(v)) {
+      const wrapped = wrapElements(v);
+      globalThis.result = wrapped;
+      globalThis.$ = wrapped;
+    } else {
+      globalThis[k] = v;
+    }
   }
 
   globalThis.JavaImporter = function() {

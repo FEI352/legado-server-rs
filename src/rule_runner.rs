@@ -394,6 +394,30 @@ impl NodeValue {
         if t.is_empty() {
             return None;
         }
+        let or_parts = split_rule_outside_js(t, "||");
+        if or_parts.len() > 1 {
+            for part in or_parts {
+                if let Some(v) = self.value_plain(&part) {
+                    if !v.trim().is_empty() {
+                        return Some(v);
+                    }
+                }
+            }
+            return None;
+        }
+        let and_parts = split_rule_outside_js(t, "&&");
+        if and_parts.len() > 1 {
+            let mut vals = Vec::new();
+            for part in and_parts {
+                if let Some(v) = self.value_plain(&part) {
+                    let vt = v.trim();
+                    if !vt.is_empty() {
+                        vals.push(vt.to_string());
+                    }
+                }
+            }
+            return if vals.is_empty() { None } else { Some(vals.join("\n")) };
+        }
         if self.json.is_some() {
             return self.value_json(t);
         }
@@ -427,11 +451,7 @@ impl NodeValue {
 
     fn value_html(&self, rule: &str) -> Option<String> {
         let html_str = self.html.as_deref()?;
-        let cleaned = rule
-            .trim()
-            .strip_prefix("@css:")
-            .or_else(|| rule.trim().strip_prefix("@CSS:"))
-            .unwrap_or(rule.trim());
+        let cleaned = strip_html_rule_prefix(rule);
         let doc = Html::parse_fragment(html_str);
         let segments: Vec<&str> = cleaned.split('@').collect();
         let (sel_segs, last_seg) = if segments.len() == 1 {
@@ -443,7 +463,6 @@ impl NodeValue {
         let mut elements: Vec<ElementRef<'_>> = Vec::new();
         let root_el = doc.root_element();
         if sel_segs.is_empty() {
-            // Single segment might be selector or extractor
             let raw_mode = last_seg.split("##").next().unwrap_or(last_seg).trim();
             if is_extractor_token(raw_mode) {
                 elements.push(root_el);
@@ -483,6 +502,32 @@ impl NodeValue {
         let trimmed = rule.trim();
         if trimmed.is_empty() {
             return None;
+        }
+
+        // 0. Top-level combinators outside JS/quotes/templates
+        let or_parts = split_rule_outside_js(trimmed, "||");
+        if or_parts.len() > 1 {
+            for part in or_parts {
+                if let Some(v) = self.eval_rule(&part, sandbox, exec_ctx, raw_body, base_url) {
+                    if !v.trim().is_empty() {
+                        return Some(v);
+                    }
+                }
+            }
+            return None;
+        }
+        let and_parts = split_rule_outside_js(trimmed, "&&");
+        if and_parts.len() > 1 {
+            let mut vals = Vec::new();
+            for part in and_parts {
+                if let Some(v) = self.eval_rule(&part, sandbox, exec_ctx, raw_body, base_url) {
+                    let vt = v.trim();
+                    if !vt.is_empty() {
+                        vals.push(vt.to_string());
+                    }
+                }
+            }
+            return if vals.is_empty() { None } else { Some(vals.join("\n")) };
         }
 
         // 1. Leading @js: or js:
@@ -544,10 +589,21 @@ impl NodeValue {
             let replaced = INTERP_RE
                 .replace_all(trimmed, |caps: &regex::Captures<'_>| {
                     let inner = caps.get(1).map(|m| m.as_str().trim()).unwrap_or("");
+                    if inner.is_empty() {
+                        return String::new();
+                    }
+                    if inner.starts_with('\'') || inner.starts_with('"') {
+                        return sandbox.eval(inner, &Map::new(), exec_ctx).unwrap_or_default();
+                    }
+                    if !inner.contains("{{") {
+                        if let Some(v) = self.eval_rule(inner, sandbox, exec_ctx, raw_body, base_url) {
+                            return v;
+                        }
+                    }
                     self.value_plain(inner).unwrap_or_default()
                 })
                 .into_owned();
-            return if replaced.is_empty() { None } else { Some(replaced) };
+            return if replaced.trim().is_empty() { None } else { Some(replaced) };
         }
 
         // 5. Plain rule
@@ -650,7 +706,125 @@ fn parse_exclusion(seg: &str) -> (&str, HashSet<usize>) {
     }
 }
 
+fn strip_html_rule_prefix(rule: &str) -> &str {
+    let mut s = rule.trim();
+    loop {
+        if let Some(r) = s.strip_prefix("@@") {
+            s = r.trim();
+        } else if let Some(r) = s.strip_prefix("@css:").or_else(|| s.strip_prefix("@CSS:")) {
+            s = r.trim();
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+fn split_rule_outside_js(rule: &str, op: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let bytes = rule.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut brace_depth = 0usize;
+    let mut i = 0usize;
+    let mut last = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if !rule.is_char_boundary(i) {
+            i += 1;
+            continue;
+        }
+        let ch_len = rule[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+        if let Some(q) = quote {
+            if b == b'\\' && i + 1 < bytes.len() {
+                let next_len = rule[i + 1..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+                i += 1 + next_len;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += ch_len;
+            continue;
+        }
+        if b == b'\'' || b == b'"' {
+            quote = Some(b);
+            i += 1;
+            continue;
+        }
+        if bytes[i..].starts_with(b"{{") {
+            brace_depth += 1;
+            i += 2;
+            continue;
+        }
+        if brace_depth > 0 && bytes[i..].starts_with(b"}}") {
+            brace_depth -= 1;
+            i += 2;
+            continue;
+        }
+        if brace_depth == 0 {
+            if bytes[i..].starts_with(b"<js>") {
+                if let Some(end_rel) = rule[i + 4..].find("</js>") {
+                    i = i + 4 + end_rel + 5;
+                    continue;
+                }
+                break;
+            }
+            if b == b'@' && (rule[i..].starts_with("@js:") || rule[i..].starts_with("@JS:")) {
+                break;
+            }
+            if (i == 0 || matches!(bytes[i - 1], b' ' | b'\n' | b'\t' | b'@'))
+                && (rule[i..].starts_with("js:") || rule[i..].starts_with("JS:"))
+            {
+                break;
+            }
+            if rule[i..].starts_with(op) {
+                parts.push(rule[last..i].trim().to_string());
+                i += op.len();
+                last = i;
+                continue;
+            }
+        }
+        i += ch_len;
+    }
+    parts.push(rule[last..].trim().to_string());
+    parts
+}
+
+fn pick_nth_or_neg<'a>(all: Vec<ElementRef<'a>>, idx_str: &str) -> Option<Vec<ElementRef<'a>>> {
+    let idx = idx_str.trim().parse::<isize>().ok()?;
+    let len = all.len() as isize;
+    let real_idx = if idx < 0 { len + idx } else { idx };
+    if real_idx < 0 || real_idx >= len {
+        return Some(Vec::new());
+    }
+    Some(all.into_iter().nth(real_idx as usize).into_iter().collect())
+}
+
 fn select_single_legado<'a>(el: ElementRef<'a>, seg: &str) -> Vec<ElementRef<'a>> {
+    let seg = seg.trim();
+    if seg.is_empty() {
+        return Vec::new();
+    }
+    // text.<needle> -> match elements whose own text nodes contain <needle>
+    if let Some(needle) = seg.strip_prefix("text.") {
+        let needle = needle.trim();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for desc in el.descendants() {
+            if let Some(child_el) = ElementRef::wrap(desc) {
+                let own: String = child_el
+                    .children()
+                    .filter_map(|c| c.value().as_text().map(|t| t.text.as_ref()))
+                    .collect();
+                if own.contains(needle) {
+                    out.push(child_el);
+                }
+            }
+        }
+        return out;
+    }
     // id.<name>
     if let Some(id_name) = seg.strip_prefix("id.") {
         let css = format!("#{}", id_name.trim());
@@ -660,9 +834,9 @@ fn select_single_legado<'a>(el: ElementRef<'a>, seg: &str) -> Vec<ElementRef<'a>
     if let Some(rest) = seg.strip_prefix("class.") {
         let parts: Vec<&str> = rest.split('.').collect();
         if parts.len() == 2 {
-            if let Ok(idx) = parts[1].parse::<usize>() {
-                let all = select_css(el, &format!(".{}", parts[0].trim()));
-                return all.into_iter().nth(idx).into_iter().collect();
+            let all = select_css(el, &format!(".{}", parts[0].trim()));
+            if let Some(picked) = pick_nth_or_neg(all, parts[1]) {
+                return picked;
             }
         }
         return select_css(el, &format!(".{}", rest.trim().replace(' ', ".")));
@@ -671,9 +845,9 @@ fn select_single_legado<'a>(el: ElementRef<'a>, seg: &str) -> Vec<ElementRef<'a>
     if let Some(rest) = seg.strip_prefix("tag.") {
         let parts: Vec<&str> = rest.split('.').collect();
         if parts.len() == 2 {
-            if let Ok(idx) = parts[1].parse::<usize>() {
-                let all = select_css(el, parts[0].trim());
-                return all.into_iter().nth(idx).into_iter().collect();
+            let all = select_css(el, parts[0].trim());
+            if let Some(picked) = pick_nth_or_neg(all, parts[1]) {
+                return picked;
             }
         }
         return select_css(el, rest.trim());
@@ -681,18 +855,18 @@ fn select_single_legado<'a>(el: ElementRef<'a>, seg: &str) -> Vec<ElementRef<'a>
     // .<name>.<N>
     if let Some(rest) = seg.strip_prefix('.') {
         if let Some((cls, idx_str)) = rest.rsplit_once('.') {
-            if let Ok(idx) = idx_str.parse::<usize>() {
-                let all = select_css(el, &format!(".{cls}"));
-                return all.into_iter().nth(idx).into_iter().collect();
+            let all = select_css(el, &format!(".{cls}"));
+            if let Some(picked) = pick_nth_or_neg(all, idx_str) {
+                return picked;
             }
         }
     }
     // <tag>.<N>
     if let Some((tag, idx_str)) = seg.rsplit_once('.') {
         if !tag.is_empty() && tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-            if let Ok(idx) = idx_str.parse::<usize>() {
-                let all = select_css(el, tag);
-                return all.into_iter().nth(idx).into_iter().collect();
+            let all = select_css(el, tag);
+            if let Some(picked) = pick_nth_or_neg(all, idx_str) {
+                return picked;
             }
         }
     }
@@ -703,7 +877,14 @@ fn select_css<'a>(el: ElementRef<'a>, css: &str) -> Vec<ElementRef<'a>> {
     let Ok(sel) = Selector::parse(css) else {
         return Vec::new();
     };
-    el.select(&sel).collect()
+    let desc: Vec<ElementRef<'a>> = el.select(&sel).collect();
+    if !desc.is_empty() {
+        return desc;
+    }
+    if el.parent().is_some() && sel.matches(&el) {
+        return vec![el];
+    }
+    Vec::new()
 }
 
 fn eval_json_path_str(root: &Value, path: &str) -> Option<String> {
@@ -1131,9 +1312,76 @@ impl RuleRunner {
         if rule.is_empty() {
             return Vec::new();
         }
+        let or_parts = split_rule_outside_js(rule, "||");
+        if or_parts.len() > 1 {
+            for part in or_parts {
+                let res = self.select_list_nodes(body, &part, sandbox, exec_ctx, base_url);
+                if !res.is_empty() {
+                    return res;
+                }
+            }
+            return Vec::new();
+        }
+        let and_parts = split_rule_outside_js(rule, "&&");
+        if and_parts.len() > 1 {
+            let mut out = Vec::new();
+            for part in and_parts {
+                out.extend(self.select_list_nodes(body, &part, sandbox, exec_ctx, base_url));
+            }
+            return out;
+        }
         if is_js_rule(rule) {
             let doc = NodeValue::document(body);
             if let Some(out) = doc.eval_rule(rule, sandbox, exec_ctx, Some(body), base_url) {
+                if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(out.trim()) {
+                    return arr.into_iter().map(NodeValue::from_json_value).collect();
+                }
+            }
+            return Vec::new();
+        }
+        // Handle <preRule><js>...</js> or <preRule>@js:... (like Qidian ruleToc: @css:...\n@js:...)
+        if let Some(js_start) = rule.find("<js>") {
+            if let Some(js_end_rel) = rule[js_start + 4..].find("</js>") {
+                let pre = rule[..js_start].trim();
+                let code = rule[js_start + 4..js_start + 4 + js_end_rel].trim();
+                let pre_nodes = if pre.is_empty() {
+                    Vec::new()
+                } else {
+                    self.select_list_nodes(body, pre, sandbox, exec_ctx, base_url)
+                };
+                let elem_htmls: Vec<Value> = pre_nodes
+                    .iter()
+                    .filter_map(|n| n.html.clone().or_else(|| n.raw_text.clone()))
+                    .map(Value::String)
+                    .collect();
+                let mut b = Map::new();
+                if !elem_htmls.is_empty() {
+                    b.insert("__legado_elements".into(), Value::Array(elem_htmls));
+                } else {
+                    b.insert("result".into(), Value::String(body.to_string()));
+                }
+                b.insert("src".into(), Value::String(body.to_string()));
+                b.insert("baseUrl".into(), Value::String(base_url.to_string()));
+                if let Some(out) = sandbox.eval(code, &b, exec_ctx) {
+                    if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(out.trim()) {
+                        return arr.into_iter().map(NodeValue::from_json_value).collect();
+                    }
+                }
+                return Vec::new();
+            }
+        }
+        if let Some((pre, code)) = find_postfix_js(rule) {
+            let pre_nodes = self.select_list_nodes(body, &pre, sandbox, exec_ctx, base_url);
+            let elem_htmls: Vec<Value> = pre_nodes
+                .iter()
+                .filter_map(|n| n.html.clone().or_else(|| n.raw_text.clone()))
+                .map(Value::String)
+                .collect();
+            let mut b = Map::new();
+            b.insert("__legado_elements".into(), Value::Array(elem_htmls));
+            b.insert("src".into(), Value::String(body.to_string()));
+            b.insert("baseUrl".into(), Value::String(base_url.to_string()));
+            if let Some(out) = sandbox.eval(&code, &b, exec_ctx) {
                 if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(out.trim()) {
                     return arr.into_iter().map(NodeValue::from_json_value).collect();
                 }
@@ -1163,10 +1411,7 @@ impl RuleRunner {
             return Vec::new();
         }
         let html_doc = Html::parse_document(body);
-        let segs: Vec<&str> = rule
-            .strip_prefix("@css:")
-            .or_else(|| rule.strip_prefix("@CSS:"))
-            .unwrap_or(rule)
+        let segs: Vec<&str> = strip_html_rule_prefix(rule)
             .split('@')
             .take_while(|s| !is_extractor_token(s.trim()) && s.trim() != "all")
             .collect();
@@ -2366,6 +2611,51 @@ mod tests {
         assert!(res.error.is_none());
         assert!(res.success);
         assert_eq!(res.open_url.as_deref(), Some("https://www.qidian.com/all/"));
+    }
+
+    #[test]
+    fn evaluates_qidian_combinators_text_selector_and_css_postfix_js() {
+        let html = r#"
+        <div class="book-img-text"><ul><li>
+          <div class="book-mid-info">
+            <h3><a href="//www.qidian.com/book/123/">测试书</a></h3>
+            <p class="author"><a class="name">乌贼</a><a href="/x">玄幻</a><span>完结</span></p>
+          </div>
+          <div class="book-right-info"><div class="total"><p><span>446万</span>总字数</p></div></div>
+        </li></ul></div>
+        <div id="allCatalog">
+          <div class="catalog-volume">
+            <label><h3 class="volume-name">第一卷 免费</h3></label>
+            <ul><li><a href="//www.qidian.com/chapter/123/1/" title="首发时间：2026-01-01 章节字数：1000">第一章</a></li></ul>
+          </div>
+        </div>"#;
+        let sb = JsSandbox::default();
+        let mut ctx = JsExecutionContext::default();
+        let doc = NodeValue::document(html);
+        assert_eq!(
+            doc.eval_rule(".book-info-title@a@text||.book-mid-info@a.0@text", &sb, &mut ctx, Some(html), "https://www.qidian.com").as_deref(),
+            Some("测试书")
+        );
+        assert_eq!(
+            doc.eval_rule(".author@a.1@text&&.author@span@text", &sb, &mut ctx, Some(html), "https://www.qidian.com").as_deref(),
+            Some("玄幻\n完结")
+        );
+        assert_eq!(
+            doc.eval_rule("text.总字数@p@text##总字数", &sb, &mut ctx, Some(html), "https://www.qidian.com").as_deref(),
+            Some("446万")
+        );
+        assert_eq!(
+            doc.eval_rule("书:{{@@.book-mid-info@a.0@text}}", &sb, &mut ctx, Some(html), "https://www.qidian.com").as_deref(),
+            Some("书:测试书")
+        );
+
+        let db = Database::open(&std::env::temp_dir().join(format!("legado_rr_qd_{}.sqlite", std::process::id()))).unwrap();
+        let rr = RuleRunner::new(db, vec![]);
+        let toc_rule = "@css:\n#allCatalog>.catalog-volume>label,\n#allCatalog>.catalog-volume>ul\n@js:\nvar list=[];$=result;for(var i in $){if(/volume-name/.test(String($[i]))){list.push({text:$[i].text(),volume:true});}else{$[i].select('li').forEach(function(a){list.push({text:a.select('a').text(),href:a.select('a').attr('href')});});}}\nlist";
+        let nodes = rr.select_list_nodes(html, toc_rule, &sb, &mut ctx, "https://www.qidian.com");
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[1].eval_rule("text", &sb, &mut ctx, None, "https://www.qidian.com").as_deref(), Some("第一章"));
+        assert_eq!(nodes[1].eval_rule("href", &sb, &mut ctx, None, "https://www.qidian.com").as_deref(), Some("//www.qidian.com/chapter/123/1/"));
     }
 }
 
