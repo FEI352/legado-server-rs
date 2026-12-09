@@ -1702,8 +1702,8 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
 }
 
 /* Paginated Mode Styles (Zero Squeeze) */
-.reader-paginated-wrap { position: relative; width: 100%; height: 100vh; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; }
-.reader-paginated-viewport { position: relative; flex: 1 1 auto; width: min(var(--reader-max-width, 860px), calc(100% - var(--reader-content-padding) * 2)); margin: 40px auto 10px; overflow: hidden; user-select: none; }
+.reader-paginated-wrap { position: relative; width: 100%; height: 100vh; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; padding-top: calc(56px + var(--safe-top)); }
+.reader-paginated-viewport { position: relative; flex: 1 1 auto; width: min(var(--reader-max-width, 860px), calc(100% - var(--reader-content-padding) * 2)); margin: 10px auto 10px; overflow: hidden; user-select: none; }
 .reader-paginated-viewport.is-double-column::after {
   content: '';
   position: absolute;
@@ -1918,7 +1918,7 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
   .reader-paginated-wrap {
     height: 100vh;
     height: 100dvh;
-    padding-top: var(--safe-top);
+    padding-top: calc(56px + var(--safe-top));
     padding-bottom: var(--safe-bottom);
     box-sizing: border-box;
   }
