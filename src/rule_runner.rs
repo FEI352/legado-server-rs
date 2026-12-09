@@ -1494,6 +1494,14 @@ impl RuleRunner {
         let mut attempt_cookie = cookie_header.clone();
         let v: Value = loop {
             payload_obj.insert("cookieHeader".into(), Value::String(attempt_cookie.clone()));
+            // Anonymous retry must use a FRESH worker BrowserContext: reusing the
+            // logged-in context would silently keep its cookies and re-trigger WAF.
+            let effective_source_id = if attempt_cookie.is_empty() && !cookie_header.is_empty() {
+                format!("{source_id}#anon")
+            } else {
+                source_id.to_string()
+            };
+            payload_obj.insert("sourceId".into(), Value::String(effective_source_id));
             let attempt_v: Value = if use_worker {
             self.webview_worker
                 .call_worker(&parts, &payload_obj, interactive)
