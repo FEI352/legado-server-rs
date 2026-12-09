@@ -94,7 +94,7 @@ async fn search_online(State(st): State<AppState>, headers: HeaderMap, Json(req)
         let sem = sem.clone();
         async move {
             let _p = sem.acquire().await.ok();
-            tokio::time::timeout(Duration::from_secs(20), runner.search(&src.json, &kw))
+            tokio::time::timeout(Duration::from_secs(35), runner.search(&src.json, &kw))
                 .await
                 .ok()
                 .and_then(|r| r.ok())
@@ -326,7 +326,9 @@ async fn book_chapters(State(st): State<AppState>, headers: HeaderMap, Json(req)
         return api_error_response(StatusCode::NOT_FOUND, "not_found", "书源不存在", &headers);
     };
     let bctx = BookContext::from_db(&st.db, &req.source_id, &req.book_url);
-    let fresh = tokio::time::timeout(Duration::from_secs(4), st.runner.chapters(&src.json, &req.book_url, Some(bctx))).await;
+    let has_cached_toc = read_cached_toc(&st.db, &req.source_id, &req.book_url).is_some();
+    let toc_timeout = Duration::from_secs(if has_cached_toc { 20 } else { 40 });
+    let fresh = tokio::time::timeout(toc_timeout, st.runner.chapters(&src.json, &req.book_url, Some(bctx))).await;
     if let Ok(Ok(chs)) = fresh {
         if !chs.is_empty() {
             let _ = st.db.save_toc_cache(&req.source_id, &req.book_url, &chs);
