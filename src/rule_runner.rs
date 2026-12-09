@@ -1296,16 +1296,21 @@ impl RuleRunner {
                 .await
             {
                 Ok(body) => {
-                    if is_get && ttl > 0 && !looks_like_waf_body(&body) {
+                    let is_spa_shell = body.len() < 32768
+                        && body.contains("id=\"app\"")
+                        && !body.contains("allCatalog");
+                    if is_get && ttl > 0 && !looks_like_waf_body(&body) && !is_spa_shell {
                         self.page_cache.put(source_id, &url_part, &body);
                     }
                     return Ok(body);
                 }
                 Err(e) => {
+                    let is_waf_err = e.0.contains("上游触发反爬");
                     last_err = Some(e);
-                    if attempt == 0 {
+                    if attempt == 0 && !is_waf_err {
                         continue;
                     }
+                    break;
                 }
             }
         }
