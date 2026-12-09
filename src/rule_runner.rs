@@ -2362,7 +2362,7 @@ mod tests {
         let db = Database::open(&std::env::temp_dir().join(format!("legado_rr_login_{}.sqlite", std::process::id()))).unwrap();
         let rr = RuleRunner::new(db, vec![]);
         let src = r#"{"bookSourceName":"起点","bookSourceUrl":"https://www.qidian.com","loginUrl":"https://www.qidian.com/all/"}"#;
-        let res = rr.execute_login_action(src, "https://www.qidian.com", HashMap::new(), false);
+        let res = rr.execute_login_action(src, "https://www.qidian.com", "login(true)", HashMap::new(), false);
         assert!(res.error.is_none());
         assert!(res.success);
         assert_eq!(res.open_url.as_deref(), Some("https://www.qidian.com/all/"));
