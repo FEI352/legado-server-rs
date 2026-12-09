@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { displayChapterTitle as formatChapterTitle } from './searchFilters'
 import { useTranslation } from 'react-i18next'
 import { api, type Chapter, type MangaImageItem, type SearchResult } from './api'
 import { Icon } from './icons'
@@ -990,7 +991,7 @@ export function MangaReaderScreen({ openBook, startIndex, onClose, theme }: Mang
           </button>
           <div className="reader-chapter-slider-wrap">
             <div className="reader-chapter-info">
-              <span className="reader-chapter-title">{chapter?.title ?? ''}</span>
+              <span className="reader-chapter-title">{formatChapterTitle(chapter?.title ?? '')}</span>
               <small>{chapterIndex + 1} / {chapters.length}</small>
             </div>
             <input

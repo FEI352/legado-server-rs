@@ -2065,7 +2065,7 @@ impl RuleRunner {
                 .get("chapterName")
                 .and_then(Value::as_str)
                 .and_then(|r| node.eval_rule(r, &sandbox, &mut exec_ctx, Some(&body), toc_url))
-                .map(|s| s.trim().to_string())
+                .map(|s| clean_chapter_title(s.trim()))
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| format!("第 {} 章", idx + 1));
             out.push(Chapter {
@@ -2532,7 +2532,7 @@ impl RuleRunner {
             let title = m.get("title").and_then(Value::as_str).unwrap_or("").trim();
             out_chs.push(Chapter {
                 index: idx,
-                title: if title.is_empty() { format!("第 {} 章", idx + 1) } else { title.to_string() },
+                title: if clean_chapter_title(&title).is_empty() { format!("第 {} 章", idx + 1) } else { clean_chapter_title(&title) },
                 url: url.to_string(),
             });
         }
@@ -2922,6 +2922,20 @@ mod tests {
     }
 
     #[test]
+    fn cleans_qidian_chapter_title_decorations() {
+        assert_eq!(
+            clean_chapter_title("\u{1F4AE}\u{3016}第一章 你们这游戏挺逼真啊         \u{3017}\u{1F4AE}"),
+            "第一章 你们这游戏挺逼真啊"
+        );
+        assert_eq!(
+            clean_chapter_title("\u{1F48E}\u{3016}第一百三十章 贝克兰德的隐秘聚会（第一更）                                      \u{3017}\u{1F48E}"),
+            "\u{1F48E}第一百三十章 贝克兰德的隐秘聚会（第一更）"
+        );
+        assert_eq!(clean_chapter_title("第一章 绯红"), "第一章 绯红");
+        assert_eq!(clean_chapter_title(""), "");
+    }
+
+    #[test]
     fn splits_manga_images_and_audio_tracks() {
         let imgs = split_image_urls(r#"<img data-src="/1.webp"><img src="https://cdn.ex/2.jpg,{"headers":{}}">"#, "https://ex.com/ch/1");
         assert_eq!(imgs, vec!["https://ex.com/1.webp", "https://cdn.ex/2.jpg"]);
@@ -2997,6 +3011,29 @@ mod tests {
 }
 
 
+
+
+pub fn clean_chapter_title(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let is_vip = trimmed.starts_with('\u{1F48E}');
+    let stripped: String = trimmed
+        .chars()
+        .filter(|c| !matches!(c, '\u{1F4AE}' | '\u{1F48E}' | '\u{1F3EE}'))
+        .collect();
+    let mut s = stripped.trim().to_string();
+    for (l, r) in [('\u{3016}', '\u{3017}'), ('\u{3010}', '\u{3011}'), ('\u{300E}', '\u{300F}'), ('\u{300C}', '\u{300D}')] {
+        if s.starts_with(l) && s.ends_with(r) && s.len() > l.len_utf8() + r.len_utf8() {
+            s = s[l.len_utf8()..s.len() - r.len_utf8()].trim().to_string();
+            break;
+        }
+    }
+    let collapsed = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if is_vip && !collapsed.is_empty() {
+        format!("\u{1F48E}{collapsed}")
+    } else {
+        collapsed
+    }
+}
 
 pub fn looks_like_waf_body(body: &str) -> bool {
     const STRONG: &[&str] = &[

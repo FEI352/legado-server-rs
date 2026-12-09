@@ -1,4 +1,5 @@
 import React, { CSSProperties, PointerEvent as ReactPointerEvent, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { displayChapterTitle as formatChapterTitle } from './searchFilters'
 import { flushSync } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { api, BookDetails, BookmarkRecord, Chapter, ReadingProgress, SearchResult } from './api'
@@ -288,10 +289,10 @@ export function VirtualChapterList({
             style={{ height: itemHeight }}
             className={`reader-chapter-item ${chapter.index === activeChapterIndex ? 'current' : ''} ${isCached ? 'cached' : ''}`}
             onClick={() => onSelect(chapter.index)}
-            title={`${chapter.title}${isCached ? ' ' + t('reader.cachedBadgeParens', '(已离线缓存)') : ''}`}
+            title={`${formatChapterTitle(chapter.title)}${isCached ? ' ' + t('reader.cachedBadgeParens', '(已离线缓存)') : ''}`}
           >
             <i />
-            <span className="reader-chapter-title">{chapter.title}</span>
+            <span className="reader-chapter-title">{formatChapterTitle(chapter.title)}</span>
             {isCached && <span className="chapter-cached-badge" title={t('reader.cachedBadge', '已离线缓存')} />}
           </button>
         )
@@ -589,7 +590,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
   }, [cacheStatus.state, syncCacheStatus])
 
   useEffect(() => {
-    const title = chapter?.title ? `${bookName} - ${chapter.title} | ${t('reader.serverTitle', '阅读服务器')}` : `${bookName} | ${t('reader.serverTitle', '阅读服务器')}`
+    const title = chapter?.title ? `${bookName} - ${formatChapterTitle(chapter.title)} | ${t('reader.serverTitle', '阅读服务器')}` : `${bookName} | ${t('reader.serverTitle', '阅读服务器')}`
     document.title = title
     return () => {
       document.title = t('reader.serverTitle', '阅读服务器')
@@ -2526,7 +2527,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
 
   const totalChapters = currentBook.chapters.length
   const displayChapterIndex = isDraggingSlider ? sliderChapterIndex : chapterIndex
-  const displayChapterTitle = currentBook.chapters[displayChapterIndex]?.title || ''
+  const displayChapterTitle = formatChapterTitle(currentBook.chapters[displayChapterIndex]?.title || '')
 
   const handleSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = parseInt(e.target.value, 10)
@@ -2813,7 +2814,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
             >
               <div className={`reader-paginated-track ${chapterTurn ? 'is-turning' : ''}`} style={{ transform: `translateX(-${pageIndex * stride}px)` }}>
                 <article ref={bodyRef} className={`reader-paginated-column-body font-${settings.font}`} style={{ columnWidth: `${columnWidth}px`, columnGap: `${columnGap}px` }}>
-                  <h1>{chapter?.title}</h1>
+                  <h1>{chapter ? formatChapterTitle(chapter.title) : ''}</h1>
                   {loading && <ReaderContentSkeleton />}
                   {message && <p className="reader-error">{message}</p>}
                   {paragraphs.map((line, index) => (
@@ -2831,7 +2832,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
             </div>
           </div>
           <footer className="reader-paginated-footer">
-            <span>{chapter?.title || ''}</span>
+            <span>{chapter ? formatChapterTitle(chapter.title) : ''}</span>
             <span>{pageIndex + 1} / {pageCount}</span>
           </footer>
         </div>
@@ -2871,11 +2872,11 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
                     {entry.needsDivider && (
                       <div className="reader-chapter-stream-divider" aria-hidden="true">
                         <span className="divider-line" />
-                        <span className="divider-badge">{entry.title}</span>
+                        <span className="divider-badge">{formatChapterTitle(entry.title)}</span>
                         <span className="divider-line" />
                       </div>
                     )}
-                    <h1>{entry.title}</h1>
+                    <h1>{formatChapterTitle(entry.title)}</h1>
                     <ReaderContentSkeleton />
                   </article>
                 )
@@ -2908,11 +2909,11 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
                 {entry.needsDivider && (
                   <div className="reader-chapter-stream-divider" aria-hidden="true">
                     <span className="divider-line" />
-                    <span className="divider-badge">{entry.title}</span>
+                    <span className="divider-badge">{formatChapterTitle(entry.title)}</span>
                     <span className="divider-line" />
                   </div>
                 )}
-                <h1>{entry.title}</h1>
+                <h1>{formatChapterTitle(entry.title)}</h1>
                 {entry.isCurrent && loading && !content && liveScrollParagraphs.length === 0 && <ReaderContentSkeleton />}
                 {entry.isCurrent && message && <p className="reader-error">{message}</p>}
                 {entry.isCurrent
