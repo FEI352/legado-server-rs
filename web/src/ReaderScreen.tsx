@@ -421,6 +421,13 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
    */
   const [chapterTurn, setChapterTurn] = useState<ChapterTurnPhase | null>(null)
   const [chapterTurnDirection, setChapterTurnDirection] = useState<ChapterTurnDirection>('next')
+  /**
+   * 跨章冻结层快照：翻章开始时把当前页（标题/段落/轨道偏移/栏宽）冻结下来。
+   * pending 期间它盖住新章的白帧（旧页保持可见，不再瞬间消失）；'in' 阶段它与
+   * 新页反向滑动交接，动画结束即弃。没有它时旧页在点击瞬间消失、新页再滑入，
+   * 中间留白帧＋标题页脚错位，就是「动画很割裂」的来源（2026-12-11 录屏实测）。
+   */
+  const [turnSnapshot, setTurnSnapshot] = useState<{ title: string; paragraphs: string[]; chapterUrl: string; chapterIndex: number; translateX: number; columnWidth: number } | null>(null)
   /** 用 ref 让 `measurePagination` 不必依赖 `chapterTurn` state（避免回调重建引发排版重跑）。 */
   const chapterTurnPendingRef = useRef(false)
 
@@ -1866,7 +1873,13 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
       void load
         .then(result => applyContent(result.content))
         .catch(error => {
-          if (!cancelled) setMessage(error instanceof Error ? error.message : t('reader.cannotReadContent', '无法读取正文'))
+          if (!cancelled) {
+            setMessage(error instanceof Error ? error.message : t('reader.cannotReadContent', '无法读取正文'))
+            // 新章没读到：立刻撤掉冻结层与转场态，别让旧页假装还在、错误信息被盖住 4 秒。
+            chapterTurnPendingRef.current = false
+            setChapterTurn(null)
+            setTurnSnapshot(null)
+          }
         })
         .finally(() => {
           if (!cancelled) setLoading(false)
@@ -2182,6 +2195,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     const timer = window.setTimeout(() => {
       chapterTurnPendingRef.current = false
       setChapterTurn(null)
+      setTurnSnapshot(null)
     }, 4000)
     return () => window.clearTimeout(timer)
   }, [chapterTurn])
@@ -2196,7 +2210,16 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     chapterTurnPendingRef.current = true
     setChapterTurnDirection(direction)
     setChapterTurn('pending')
-  }, [])
+    // 冻结旧页（见 turnSnapshot 声明处注释）：无已加载段落时不冻结，退回既有空白等待。
+    setTurnSnapshot(paragraphs.length > 0 && chapter ? {
+      title: formatChapterTitle(chapter.title),
+      paragraphs: [...paragraphs],
+      chapterUrl: chapter.url,
+      chapterIndex,
+      translateX: pageIndex * stride,
+      columnWidth,
+    } : null)
+  }, [paragraphs, pageIndex, stride, chapter, chapterIndex, columnWidth])
 
   const goNextPage = useCallback(() => {
     if (pageIndex < pageCount - 1) {
@@ -2893,6 +2916,27 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
         <div className="reader-paginated-wrap" onPointerDown={onPointerDown} onPointerUp={onPointerUp} onWheel={onWheelPaginate}>
           <div ref={viewportRef} className={`reader-paginated-viewport ${isDoubleColumn ? 'is-double-column' : ''}`}>
             {/*
+              跨章冻结层：pending 期间以旧页快照盖住新章白帧；'in' 阶段与新页反向滑动
+              交接（旧页向翻页反方向滑出、新页同向滑入），动画结束即弃。详见 turnSnapshot。
+            */}
+            {turnSnapshot && chapterTurn && (
+              <div
+                className={`reader-turn-frozen${chapterTurn === 'in' ? (chapterTurnDirection === 'next' ? ' is-out-next' : ' is-out-prev') : ''}`}
+                aria-hidden="true"
+              >
+                <div className="reader-paginated-track" style={{ transform: `translateX(-${turnSnapshot.translateX}px)` }}>
+                  <article className={`reader-paginated-column-body font-${settings.font}`} style={{ columnWidth: `${turnSnapshot.columnWidth}px`, columnGap: `${columnGap}px` }}>
+                    <h1>{turnSnapshot.title}</h1>
+                    {turnSnapshot.paragraphs.map((line, index) => (
+                      <p key={index} data-paragraph-index={index} className="reader-paragraph">
+                        {renderParagraphLine(line, turnSnapshot.chapterUrl, turnSnapshot.chapterIndex, index)}
+                      </p>
+                    ))}
+                  </article>
+                </div>
+              </div>
+            )}
+            {/*
               跨章过渡层：分页位移仍由内层 track 负责，本层只播「沿手势方向滑入」。
               `chapterTurn` 非空期间内层 track 抑制过渡（`.is-turning`），
               否则跨章时 `pageIndex` 由「本章最后一页」变 `0` 会动画**倒退**（弹回第一页）。
@@ -2900,9 +2944,11 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
             <div
               className={chapterTurnClassName(chapterTurn, chapterTurnDirection)}
               onAnimationEnd={event => {
-                // 只认「滑入」动画；`animationName` 用来避开子元素动画冒泡上来的事件
+                // 只认「滑入」动画；`animationName` 用来避开子元素动画冒泡上来的事件。
+                // 同一时刻冻结层离场动画也结束，一并弃掉快照。
                 if (event.animationName === 'reader-turn-in-next' || event.animationName === 'reader-turn-in-prev') {
                   setChapterTurn(null)
+                  setTurnSnapshot(null)
                 }
               }}
             >
