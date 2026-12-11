@@ -76,7 +76,7 @@ export default defineConfig({
           {
             name: '我的书架',
             short_name: '书架',
-            url: '/',
+            url: '/#shelf',
             icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
           },
           {
@@ -88,7 +88,7 @@ export default defineConfig({
           {
             name: '替换净化',
             short_name: '净化',
-            url: '/#replace-rules',
+            url: '/#rules',
             icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
           },
         ],
