@@ -311,6 +311,20 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
   const [loadedChapterUrl, setLoadedChapterUrl] = useState('')
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(true)
+  /**
+   * 骨架屏延迟出现：服务端已缓存的章节往返只要几十~两百毫秒，立刻渲染绿色
+   * 「正在拉取正文」徽标+闪烁条纹只会变成每翻一章糊一脸的干扰（2026-12-11 实测）。
+   * loading 超过 350ms 仍未完成才显示骨架——慢源依然有反馈，快源零打扰。
+   */
+  const [showLoadingSkeleton, setShowLoadingSkeleton] = useState(false)
+  useEffect(() => {
+    if (!loading) {
+      setShowLoadingSkeleton(false)
+      return
+    }
+    const timer = window.setTimeout(() => setShowLoadingSkeleton(true), 350)
+    return () => window.clearTimeout(timer)
+  }, [loading])
   const [chapterQuery, setChapterQuery] = useState('')
   const deferredQuery = useDeferredValue(chapterQuery)
   const [activeDrawer, setActiveDrawer] = useState<'toc' | 'settings' | null>(null)
@@ -1842,7 +1856,14 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     if (preloaded) {
       applyContent(preloaded)
     } else {
-      void api.content(currentBook.details.sourceId, chapter.url, currentBook.bookUrl)
+      // 走 loadChapterText 的去重通道：邻章预取在途时等同一 Promise，不为翻章另发第二份请求
+      // （此前主路径直调 api.content，预取还没回来就重复回源，骨架因此常亮）。
+      // 章节序位以 URL 解析：兜底目录里 chapter.index 未必等于数组下标。
+      const pos = currentBook.chapters.findIndex(c => c.url === chapter.url)
+      const load = pos >= 0
+        ? loadChapterText(pos).then(text => (text == null ? Promise.reject(new Error(t('reader.cannotReadContent', '无法读取正文'))) : { content: text }))
+        : api.content(currentBook.details.sourceId, chapter.url, currentBook.bookUrl)
+      void load
         .then(result => applyContent(result.content))
         .catch(error => {
           if (!cancelled) setMessage(error instanceof Error ? error.message : t('reader.cannotReadContent', '无法读取正文'))
@@ -2888,7 +2909,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
               <div className={`reader-paginated-track ${chapterTurn ? 'is-turning' : ''}`} style={{ transform: `translateX(-${paginationReady ? pageIndex * stride : 0}px)` }}>
                 <article ref={bodyRef} className={`reader-paginated-column-body font-${settings.font}`} style={{ columnWidth: `${columnWidth}px`, columnGap: `${columnGap}px` }}>
                   <h1>{chapter ? formatChapterTitle(chapter.title) : ''}</h1>
-                  {loading && <ReaderContentSkeleton />}
+                  {loading && showLoadingSkeleton && <ReaderContentSkeleton />}
                   {message && <p className="reader-error">{message}</p>}
                   {paragraphs.map((line, index) => (
                     <p
@@ -2987,7 +3008,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
                   </div>
                 )}
                 <h1>{formatChapterTitle(entry.title)}</h1>
-                {entry.isCurrent && loading && !content && liveScrollParagraphs.length === 0 && <ReaderContentSkeleton />}
+                {entry.isCurrent && loading && showLoadingSkeleton && !content && liveScrollParagraphs.length === 0 && <ReaderContentSkeleton />}
                 {entry.isCurrent && message && <p className="reader-error">{message}</p>}
                 {entry.isCurrent
                   ? liveScrollParagraphs.map((line, index) => (

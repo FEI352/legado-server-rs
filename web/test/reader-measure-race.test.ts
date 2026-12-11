@@ -48,6 +48,17 @@ test('instant open - ReaderScreen seeds preload cache from prefetchedContent and
   assert.ok(reader.includes("if (settings.pageMode === 'paginate') preloadNextChapter(chapter.index)"), '分页模式装载后必须顺手预取下一章')
 })
 
+test('deferred skeleton - green loading badge only appears after a delay, fast cached loads never flash it', () => {
+  assert.ok(reader.includes('setTimeout(() => setShowLoadingSkeleton(true), 350)'), '骨架必须延迟 350ms 才出现')
+  assert.ok(reader.includes('{loading && showLoadingSkeleton && <ReaderContentSkeleton />}'), '分页模式骨架必须以延迟标志门控')
+  assert.ok(reader.includes('entry.isCurrent && loading && showLoadingSkeleton'), '滚动模式当前章骨架必须以延迟标志门控')
+})
+
+test('chapter load - main path reuses the deduped loadChapterText channel instead of a second request', () => {
+  assert.ok(reader.includes('loadChapterText(pos)'), '主章加载必须走去重通道（预取在途时等同一 Promise）')
+  assert.ok(reader.includes('currentBook.chapters.findIndex(c => c.url === chapter.url)'), '章节序位必须以 URL 解析，不能假设 index 等于数组下标')
+})
+
 test('instant open - prefetched content never reaches sessionStorage', () => {
   assert.ok(main.includes('const sessionBook: OpenBook = {'), 'sessionStorage 必须用剥离预取字段的 sessionBook')
   assert.equal(main.includes('sessionStorage.setItem(readerStorageKey, JSON.stringify({ book, index }))'), false, '不得再把含预取正文的 book 直接写进 sessionStorage')
