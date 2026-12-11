@@ -60,22 +60,21 @@ test('chapter load - main path reuses the deduped loadChapterText channel instea
   assert.ok(reader.includes('currentBook.chapters.findIndex(c => c.url === chapter.url)'), '章节序位必须以 URL 解析，不能假设 index 等于数组下标')
 })
 
-test('chapter turn - frozen snapshot covers the blank frame and slides out against the incoming page', () => {
-  assert.ok(reader.includes('const [turnSnapshot, setTurnSnapshot]'), '翻章必须持有旧页冻结快照状态')
-  assert.ok(reader.includes('paragraphs: [...paragraphs]'), '快照必须在翻章起点复制当前段落（清空后不可恢复）')
-  assert.ok(reader.includes('translateX: pageIndex * stride'), '快照必须记录轨道偏移，冻结层才能还原当前页')
-  assert.ok(reader.includes('reader-turn-frozen${chapterTurn === \'in\''), '冻结层必须只在转场期间渲染并按阶段选离场方向')
-  assert.ok(reader.includes('turnSnapshot.paragraphs.map'), '冻结层必须按快照段落渲染旧页')
-  assert.ok(css.includes('.reader-turn-frozen { position: absolute; inset: 0;'), '冻结层样式必须存在且盖满视口')
-  assert.ok(css.includes('@keyframes reader-turn-out-next'), '旧页向左滑出关键帧必须存在')
-  assert.ok(css.includes('@keyframes reader-turn-out-prev'), '旧页向右滑出关键帧必须存在')
-  assert.ok(css.includes('.reader-turn-frozen.is-out-next,'), 'reduced-motion 1ms 豁免必须覆盖冻结层（否则离场动画事件不派发、快照永不弃）')
+test('chapter turn - paginate keeps the outgoing page mounted until the incoming chapter replaces it atomically', () => {
+  // 单层保留：changeChapter 与 load effect 在分页模式都不清空旧章正文/已加载标记。
+  // （曾试过第二层 DOM 冻结快照：快速翻页时快照与轨道错位、重复 data-paragraph-index
+  //  干扰对齐测量，残影与抽搐更重，2026-12-11 录屏后已回退此方案。）
+  assert.equal(reader.includes('turnSnapshot'), false, '不得再用第二层冻结快照（快速翻页下错位残影）')
+  assert.equal(css.includes('reader-turn-frozen'), false, '冻结层 CSS 必须已移除')
+  assert.ok(reader.includes("if (settings.pageMode !== 'paginate') {\n      setLoadedChapterUrl('')"), 'changeChapter 分页模式必须保留旧章标记')
+  assert.ok(reader.includes("if (settings.pageMode !== 'paginate') setContent('')"), 'load effect 分页模式不得清空旧章正文')
+  assert.ok(reader.includes("if (!content || !loadedChapterUrl || (!isCurrentChapterLoaded && !loading)) return []"), '段落门控必须允许 loading 期间保留上一章正文')
 })
 
-test('chapter turn - failed load drops the frozen layer so the error is not hidden behind the old page', () => {
-  const catchBlock = reader.split("setMessage(error instanceof Error ? error.message : t('reader.cannotReadContent'")[1] ?? ''
-  assert.ok(catchBlock.includes('setTurnSnapshot(null)'), '加载失败必须立刻撤冻结层')
-  assert.ok(catchBlock.includes('setChapterTurn(null)'), '加载失败必须立刻撤转场态')
+test('chapter turn - pending freezes track offset and keeps title/footer on the displayed chapter', () => {
+  assert.ok(reader.includes("layoutReadySig === paginateLayoutSig || chapterTurn === 'pending'"), 'pending 期间轨道偏移必须冻结在旧页位置（否则签名不匹配会把轨道弹回第一页）')
+  assert.ok(reader.includes('const displayedChapter = chapter && loadedChapterUrl'), '标题必须按「实际展示章节」派生')
+  assert.ok(reader.includes("formatChapterTitle(displayedChapter.title)"), '页内标题与页脚必须用展示章节标题（pending 时与正文一致）')
 })
 
 test('instant open - prefetched content never reaches sessionStorage', () => {

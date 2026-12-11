@@ -1729,19 +1729,10 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
 .reader-chapter-turn.is-in.is-prev { animation: reader-turn-in-prev 200ms cubic-bezier(0.25, 1, 0.5, 1); }
 @keyframes reader-turn-in-next { from { transform: translateX(100%); } to { transform: translateX(0); } }
 @keyframes reader-turn-in-prev { from { transform: translateX(-100%); } to { transform: translateX(0); } }
-/* 跨章冻结层（旧页快照）：pending 期间静止盖住白帧，'in' 阶段与新页反向滑动交接。
-   类名契约与 ReaderScreen.tsx 的冻结层渲染同源：is-out-next = 旧页向左滑出（next 翻页）。 */
-.reader-turn-frozen { position: absolute; inset: 0; overflow: hidden; background: var(--canvas); pointer-events: none; z-index: 2; }
-.reader-turn-frozen.is-out-next { animation: reader-turn-out-next 200ms cubic-bezier(0.25, 1, 0.5, 1); }
-.reader-turn-frozen.is-out-prev { animation: reader-turn-out-prev 200ms cubic-bezier(0.25, 1, 0.5, 1); }
-@keyframes reader-turn-out-next { from { transform: translateX(0); } to { transform: translateX(-100%); } }
-@keyframes reader-turn-out-prev { from { transform: translateX(0); } to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) {
   /* 保留极短时长而不是 none：动画事件仍要派发，否则过渡状态无法解除 */
   .reader-chapter-turn.is-in.is-next,
-  .reader-chapter-turn.is-in.is-prev,
-  .reader-turn-frozen.is-out-next,
-  .reader-turn-frozen.is-out-prev { animation-duration: 1ms; }
+  .reader-chapter-turn.is-in.is-prev { animation-duration: 1ms; }
 }
 .reader-paginated-column-body { height: 100%; column-fill: auto; font-family: var(--reader-font-family, serif) !important; font-size: var(--reader-font-size); line-height: var(--reader-line-height); letter-spacing: var(--reader-letter-spacing); }
 .reader-paginated-footer { height: 36px; display: flex; align-items: center; justify-content: space-between; padding: 0 clamp(20px, 5vw, 40px) 10px; color: var(--muted); font-size: 12px; user-select: none; }

@@ -421,13 +421,6 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
    */
   const [chapterTurn, setChapterTurn] = useState<ChapterTurnPhase | null>(null)
   const [chapterTurnDirection, setChapterTurnDirection] = useState<ChapterTurnDirection>('next')
-  /**
-   * 跨章冻结层快照：翻章开始时把当前页（标题/段落/轨道偏移/栏宽）冻结下来。
-   * pending 期间它盖住新章的白帧（旧页保持可见，不再瞬间消失）；'in' 阶段它与
-   * 新页反向滑动交接，动画结束即弃。没有它时旧页在点击瞬间消失、新页再滑入，
-   * 中间留白帧＋标题页脚错位，就是「动画很割裂」的来源（2026-12-11 录屏实测）。
-   */
-  const [turnSnapshot, setTurnSnapshot] = useState<{ title: string; paragraphs: string[]; chapterUrl: string; chapterIndex: number; translateX: number; columnWidth: number } | null>(null)
   /** 用 ref 让 `measurePagination` 不必依赖 `chapterTurn` state（避免回调重建引发排版重跑）。 */
   const chapterTurnPendingRef = useRef(false)
 
@@ -640,10 +633,12 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
   const isCurrentChapterLoaded = loadedChapterUrl === chapter?.url && !loading
 
   const paragraphs = useMemo(() => {
-    if (!content || !isCurrentChapterLoaded) return []
+    // loading 期间允许保留上一章已装载正文渲染（分页跨章 pending 时旧页常驻，
+    // 新章 applyContent 原子替换）；非 loading 且未对齐当前章时仍不渲染（防错章）。
+    if (!content || !loadedChapterUrl || (!isCurrentChapterLoaded && !loading)) return []
     // 与相邻章共用同一个切分实现：两边口径必须同源，否则窗口平移时段落会跳
     return splitParagraphs(content)
-  }, [content, isCurrentChapterLoaded])
+  }, [content, isCurrentChapterLoaded, loadedChapterUrl, loading])
 
   /**
    * 连续流的渲染清单：从 `head` 到 `tail` 逐章列出「渲染正文」还是「等高占位」。
@@ -1564,12 +1559,17 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
       stopAllEngines()
     }
     targetInitialPageRef.current = targetPage === 'auto' ? null : targetPage
-    setLoadedChapterUrl('')
-    setContent('')
+    // 分页模式不清空旧章：pending 期间旧页保持可见，新章 applyContent 时原子替换，
+    // 避免「旧页瞬间消失→白帧（新标题配旧页脚）→新页滑入」的割裂（2026-12-11 录屏）。
+    // 滚动模式保持既有清空语义（连续流的高度账不能动）。
+    if (settings.pageMode !== 'paginate') {
+      setLoadedChapterUrl('')
+      setContent('')
+    }
     setLoading(true)
     setChapterIndex(nextIndex)
     setActiveDrawer(null)
-  }, [chapterIndex, currentBook.chapters.length, persist, settings.ttsEngine, showBoundaryNotice, stopTts, stopAllEngines, t])
+  }, [chapterIndex, currentBook.chapters.length, persist, settings.ttsEngine, settings.pageMode, showBoundaryNotice, stopTts, stopAllEngines, t])
 
   /**
    * 在**当前阅读位置**加一条书签。
@@ -1829,7 +1829,9 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     }
     if (cachedText === undefined && !seamlessShift) {
       setLoading(true)
-      setContent('')
+      // 分页模式保留旧章正文（与 changeChapter 同一约定）：applyContent 原子替换前旧页可见。
+      // 滚动模式维持清空语义（连续流当前章区块的高度账）。
+      if (settings.pageMode !== 'paginate') setContent('')
     }
     setMessage('')
     const applyContent = (nextContent: string) => {
@@ -1873,13 +1875,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
       void load
         .then(result => applyContent(result.content))
         .catch(error => {
-          if (!cancelled) {
-            setMessage(error instanceof Error ? error.message : t('reader.cannotReadContent', '无法读取正文'))
-            // 新章没读到：立刻撤掉冻结层与转场态，别让旧页假装还在、错误信息被盖住 4 秒。
-            chapterTurnPendingRef.current = false
-            setChapterTurn(null)
-            setTurnSnapshot(null)
-          }
+          if (!cancelled) setMessage(error instanceof Error ? error.message : t('reader.cannotReadContent', '无法读取正文'))
         })
         .finally(() => {
           if (!cancelled) setLoading(false)
@@ -2195,7 +2191,6 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     const timer = window.setTimeout(() => {
       chapterTurnPendingRef.current = false
       setChapterTurn(null)
-      setTurnSnapshot(null)
     }, 4000)
     return () => window.clearTimeout(timer)
   }, [chapterTurn])
@@ -2210,16 +2205,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     chapterTurnPendingRef.current = true
     setChapterTurnDirection(direction)
     setChapterTurn('pending')
-    // 冻结旧页（见 turnSnapshot 声明处注释）：无已加载段落时不冻结，退回既有空白等待。
-    setTurnSnapshot(paragraphs.length > 0 && chapter ? {
-      title: formatChapterTitle(chapter.title),
-      paragraphs: [...paragraphs],
-      chapterUrl: chapter.url,
-      chapterIndex,
-      translateX: pageIndex * stride,
-      columnWidth,
-    } : null)
-  }, [paragraphs, pageIndex, stride, chapter, chapterIndex, columnWidth])
+  }, [])
 
   const goNextPage = useCallback(() => {
     if (pageIndex < pageCount - 1) {
@@ -2641,7 +2627,14 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
   }, [chapterIndex, isDraggingSlider])
 
   const paginateLayoutSig = `${chapterIndex}|${settings.columnMode}|${settings.fontSize}|${settings.lineHeight}|${settings.letterSpacing}|${settings.paragraphSpacing}|${settings.maxWidth}|${settings.contentPadding}|${settings.font}`
-  const paginationReady = layoutReadySig === paginateLayoutSig
+  // pending 期间布局签名必然不匹配（章码已切、量测未跑）：此时按未就绪处理会把轨道
+  // transform 强制归零，旧页瞬间跳回第一页——与正文被清空叠加成二次抽搐。pending 即就绪。
+  const paginationReady = layoutReadySig === paginateLayoutSig || chapterTurn === 'pending'
+  // 标题/页脚显示「当前展示的那一章」：pending 时正文还是旧章，标题必须跟正文一致，
+  // 否则出现新标题配旧页脚的错位帧（2026-12-11 录屏 d12）。
+  const displayedChapter = chapter && loadedChapterUrl && loadedChapterUrl !== chapter.url
+    ? currentBook.chapters.find(c => c.url === loadedChapterUrl) ?? chapter
+    : chapter
   const totalChapters = currentBook.chapters.length
   const displayChapterIndex = isDraggingSlider ? sliderChapterIndex : chapterIndex
   const displayChapterTitle = formatChapterTitle(currentBook.chapters[displayChapterIndex]?.title || '')
@@ -2916,45 +2909,24 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
         <div className="reader-paginated-wrap" onPointerDown={onPointerDown} onPointerUp={onPointerUp} onWheel={onWheelPaginate}>
           <div ref={viewportRef} className={`reader-paginated-viewport ${isDoubleColumn ? 'is-double-column' : ''}`}>
             {/*
-              跨章冻结层：pending 期间以旧页快照盖住新章白帧；'in' 阶段与新页反向滑动
-              交接（旧页向翻页反方向滑出、新页同向滑入），动画结束即弃。详见 turnSnapshot。
-            */}
-            {turnSnapshot && chapterTurn && (
-              <div
-                className={`reader-turn-frozen${chapterTurn === 'in' ? (chapterTurnDirection === 'next' ? ' is-out-next' : ' is-out-prev') : ''}`}
-                aria-hidden="true"
-              >
-                <div className="reader-paginated-track" style={{ transform: `translateX(-${turnSnapshot.translateX}px)` }}>
-                  <article className={`reader-paginated-column-body font-${settings.font}`} style={{ columnWidth: `${turnSnapshot.columnWidth}px`, columnGap: `${columnGap}px` }}>
-                    <h1>{turnSnapshot.title}</h1>
-                    {turnSnapshot.paragraphs.map((line, index) => (
-                      <p key={index} data-paragraph-index={index} className="reader-paragraph">
-                        {renderParagraphLine(line, turnSnapshot.chapterUrl, turnSnapshot.chapterIndex, index)}
-                      </p>
-                    ))}
-                  </article>
-                </div>
-              </div>
-            )}
-            {/*
               跨章过渡层：分页位移仍由内层 track 负责，本层只播「沿手势方向滑入」。
               `chapterTurn` 非空期间内层 track 抑制过渡（`.is-turning`），
               否则跨章时 `pageIndex` 由「本章最后一页」变 `0` 会动画**倒退**（弹回第一页）。
+              pending 期间旧章正文与轨道偏移保持原样（见 changeChapter / paragraphs 门控），
+              新章 applyContent 原子替换的同一帧本层开始滑入，读者看到的是整页推进而非白帧。
             */}
             <div
               className={chapterTurnClassName(chapterTurn, chapterTurnDirection)}
               onAnimationEnd={event => {
-                // 只认「滑入」动画；`animationName` 用来避开子元素动画冒泡上来的事件。
-                // 同一时刻冻结层离场动画也结束，一并弃掉快照。
+                // 只认「滑入」动画；`animationName` 用来避开子元素动画冒泡上来的事件
                 if (event.animationName === 'reader-turn-in-next' || event.animationName === 'reader-turn-in-prev') {
                   setChapterTurn(null)
-                  setTurnSnapshot(null)
                 }
               }}
             >
               <div className={`reader-paginated-track ${chapterTurn ? 'is-turning' : ''}`} style={{ transform: `translateX(-${paginationReady ? pageIndex * stride : 0}px)` }}>
                 <article ref={bodyRef} className={`reader-paginated-column-body font-${settings.font}`} style={{ columnWidth: `${columnWidth}px`, columnGap: `${columnGap}px` }}>
-                  <h1>{chapter ? formatChapterTitle(chapter.title) : ''}</h1>
+                  <h1>{displayedChapter ? formatChapterTitle(displayedChapter.title) : ''}</h1>
                   {loading && showLoadingSkeleton && <ReaderContentSkeleton />}
                   {message && <p className="reader-error">{message}</p>}
                   {paragraphs.map((line, index) => (
@@ -2972,7 +2944,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
             </div>
           </div>
           <footer className="reader-paginated-footer">
-            <span>{chapter ? formatChapterTitle(chapter.title) : ''}</span>
+            <span>{displayedChapter ? formatChapterTitle(displayedChapter.title) : ''}</span>
             <span>{pageIndex + 1} / {pageCount}</span>
           </footer>
         </div>
