@@ -1,0 +1,54 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+/**
+ * 两个线上回归的源码契约（2026-12-11 用户实测录屏）：
+ *
+ * 1) 双栏失效：measurePagination 的两遍测量（pass1 改宽 → rAF → pass2 量页数）若没有
+ *    代次令牌，设置切换（栏模式 / 版心宽度）后旧闭包的 rAF 链与新实例反复互抢
+ *    columnWidthRef，帧内最后写入者赢——旧单栏状态能把新双栏盖回去，表现为
+ *    「设置里选了双栏、渲染却是整幅单栏」。锁定三件事：
+ *    ① 代次守卫存在且在 rAF 回调入口先行退出；
+ *    ② fonts.ready / ResizeObserver 走最新引用，而不是注册时的旧闭包。
+ *
+ * 2) 已缓存章节点击仍转圈：服务端已缓存正文时，开书路径必须在开阅读器前
+ *    预取恢复章正文并播种进预加载缓存（ReaderScreen 按 URL 命中同步路径，
+ *    不再「清空正文 → 骨架屏 → 回源」）；且预取字段不得进 sessionStorage。
+ */
+const reader = readFileSync(new URL('../src/ReaderScreen.tsx', import.meta.url), 'utf8')
+const main = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8')
+
+test('measure race - stale rAF chains abort via generation token', () => {
+  assert.ok(reader.includes('const measureGenRef = useRef(0)'), '必须有测量代次令牌')
+  assert.ok(reader.includes('const gen = ++measureGenRef.current'), '每次测量必须领取新代次')
+  assert.ok(
+    reader.includes('if (gen !== measureGenRef.current) return'),
+    'rAF 回调入口必须先验代次，过期链直接退出、不碰状态',
+  )
+})
+
+test('measure race - fonts/ResizeObserver go through the latest measurePagination ref', () => {
+  assert.ok(reader.includes('const measurePaginationRef = useRef(measurePagination)'), '必须持有最新测量引用')
+  assert.ok(reader.includes('measurePaginationRef.current = measurePagination'), '每次渲染必须刷新最新引用')
+  assert.ok(reader.includes('if (!fontsCancelled) measurePaginationRef.current()'), 'fonts.ready 必须走最新引用')
+  assert.ok(reader.includes('new ResizeObserver(() => measurePaginationRef.current())'), 'ResizeObserver 必须走最新引用')
+})
+
+test('instant open - shelf open prefetches resume-chapter content in parallel with progress merge', () => {
+  assert.ok(main.includes('api.content(safeDetails.sourceId, chapters[clampedPre].url, item.bookUrl)'), '开书路径必须预取将打开章节的正文')
+  assert.ok(main.includes('prefetchedContent,'), '预取结果必须透传给 openReader')
+  assert.ok(main.includes('const [mergedPart, prefetchedContent] = await Promise.all(['), '合并进度与正文预取必须并发，不得串行等待')
+})
+
+test('instant open - ReaderScreen seeds preload cache from prefetchedContent and caches applied chapters', () => {
+  assert.ok(reader.includes('prefetchedContent?: { url: string; content: string }'), 'OpenBook 必须能携带预取正文')
+  assert.ok(reader.includes('openBook.prefetchedContent'), 'ReaderScreen 必须把预取正文播种进预加载缓存')
+  assert.ok(reader.includes('preloadedContentRef.current.set(chapter.url, nextContent)'), 'applyContent 必须把已装载正文回填预加载缓存')
+  assert.ok(reader.includes("if (settings.pageMode === 'paginate') preloadNextChapter(chapter.index)"), '分页模式装载后必须顺手预取下一章')
+})
+
+test('instant open - prefetched content never reaches sessionStorage', () => {
+  assert.ok(main.includes('const sessionBook: OpenBook = {'), 'sessionStorage 必须用剥离预取字段的 sessionBook')
+  assert.equal(main.includes('sessionStorage.setItem(readerStorageKey, JSON.stringify({ book, index }))'), false, '不得再把含预取正文的 book 直接写进 sessionStorage')
+})

@@ -3614,7 +3614,12 @@ function App() {
     setReaderReturnPage(origin)
     // 书签落点**不持久化**：否则在阅读器里刷新会又跳回书签位置，而不是最新阅读进度（审查指出）。
     // 刷新时按 sessionStorage 里的 book+index 正常恢复。
-    sessionStorage.setItem(readerStorageKey, JSON.stringify({ book, index }))
+    // prefetchedContent（开书预取的一章正文）只活在内存里，不进 sessionStorage。
+    const sessionBook: OpenBook = {
+      details: book.details, bookUrl: book.bookUrl, chapters: book.chapters,
+      progress: book.progress, bookKind: book.bookKind,
+    }
+    sessionStorage.setItem(readerStorageKey, JSON.stringify({ book: sessionBook, index }))
     location.hash = '#reader'
     setPage('reader')
   }
@@ -3639,33 +3644,17 @@ function App() {
     }
 
     try {
-      const [chapters, progress] = await Promise.all([
-        api.chapters(safeDetails.sourceId, safeDetails.tocUrl),
-        api.progress(safeDetails.sourceId, item.bookUrl).catch(() => undefined),
-      ])
+      const chaptersP = api.chapters(safeDetails.sourceId, safeDetails.tocUrl)
+      const progress = await api.progress(safeDetails.sourceId, item.bookUrl).catch(() => undefined)
+      const chapters = await chaptersP
 
-      // 与手机端 bookProgress 文件夹合并：取「数据库」与「进度文件」中较新的一份。
-      // 失败（文件夹不存在/网络异常）时静默退回数据库进度，绝不影响开书。
-      let mergedProgress = progress
-      try {
-        const merged = await api.mergeProgress({
-          sourceId: safeDetails.sourceId,
-          bookUrl: item.bookUrl,
-          chapters,
-          bookKind: item.bookKind,
-        })
-        if (merged?.progress) mergedProgress = merged.progress
-      } catch {
-        // 忽略：进度文件同步是增强能力，不是开书的前置条件
-      }
-
-      const resumeIdx = mergedProgress?.chapterIndex ?? item.chapterIndex ?? 0
       /*
        * 从「书签」页点进来时，直接开到那条书签所在的章节。
        *
        * 章定位必须与阅读器内部跳转**同一套规则**（`matchBestChapter`：章名优先、下标兜底）：
        * 书签存的是旧书源的 chapterIndex，换源后目录会变，只按下标会落到别的章（审查指出）。
        * 落点偏移由 ReaderScreen 按 `chapter.index` 匹配后换算。
+       * 先算落点：下面的预取要取「将打开的那一章」，跳书签时也不能取错章。
        */
       const jump = bookmark
         ? (() => {
@@ -3674,11 +3663,36 @@ function App() {
             return { index, bookmark: { chapterIndex: chapters[index]?.index ?? index, chapterPos: bookmark.chapterPos } }
           })()
         : null
+
+      // 与等待开书串行的两件事改为并发：
+      //  1. 与手机端 bookProgress 文件夹合并（取「数据库」与「进度文件」中较新的一份；
+      //     失败静默退回数据库进度，绝不影响开书）；
+      //  2. 恢复章正文预取——服务端已缓存时近乎即时，ReaderScreen 按 URL 播种进预加载缓存，
+      //     开书走同步路径，不再经历「清空正文 → 骨架屏 → 回源」。
+      // 预取章号用合并前进度估算；合并若改章，prefetchedContent 按 URL 入缓存，至多多一份缓存、无害。
+      const preIdx = jump?.index ?? progress?.chapterIndex ?? item.chapterIndex ?? 0
+      const clampedPre = Math.max(0, Math.min(chapters.length - 1, preIdx))
+      const [mergedPart, prefetchedContent] = await Promise.all([
+        api.mergeProgress({
+          sourceId: safeDetails.sourceId,
+          bookUrl: item.bookUrl,
+          chapters,
+          bookKind: item.bookKind,
+        }).then(m => m?.progress).catch(() => undefined),
+        chapters[clampedPre]
+          ? api.content(safeDetails.sourceId, chapters[clampedPre].url, item.bookUrl)
+              .then(r => ({ url: chapters[clampedPre].url, content: r.content }))
+              .catch(() => undefined)
+          : Promise.resolve(undefined),
+      ])
+      const mergedProgress = mergedPart ?? progress
+      const resumeIdx = mergedProgress?.chapterIndex ?? item.chapterIndex ?? 0
       openReader({
         details: safeDetails,
         bookUrl: item.bookUrl,
         chapters,
         bookKind: item.bookKind,
+        prefetchedContent,
         progress: mergedProgress || (item.chapterIndex !== undefined ? {
           sourceId: item.sourceId,
           bookUrl: item.bookUrl,

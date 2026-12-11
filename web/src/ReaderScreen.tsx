@@ -44,7 +44,7 @@ import type { IllustrationContext } from './inlineIllustrations'
 import { IllustrationLightbox, InlineIllustration } from './ReaderIllustration'
 import { isLocalBook } from './localBook'
 
-export type OpenBook = { details: BookDetails; bookUrl: string; chapters: Chapter[]; progress?: ReadingProgress; bookKind?: string }
+export type OpenBook = { details: BookDetails; bookUrl: string; chapters: Chapter[]; progress?: ReadingProgress; bookKind?: string; prefetchedContent?: { url: string; content: string } }
 
 /**
  * 滚动排障用的渲染采样开关（localStorage: `legado-scroll-debug` = '1'）。
@@ -382,6 +382,10 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
   const [pageCount, setPageCount] = useState(1)
   const [columnWidth, setColumnWidth] = useState(600)
   const columnWidthRef = useRef(600)
+  /** measurePagination 代次令牌：每次新的测量调用递增，旧实例的 rAF 链发现代次过期即退出。
+   *  没有它，设置切换（栏模式/版心宽度）后旧闭包与新闭包的 rAF 会反复互抢 columnWidthRef，
+   *  谁在帧内最后写入谁赢——表现为双栏在真实时序下被旧单栏状态盖回去（2026-12-11 实测）。 */
+  const measureGenRef = useRef(0)
   const [layoutReadySig, setLayoutReadySig] = useState('')
   const [stride, setStride] = useState(640)
   const [isDoubleColumn, setIsDoubleColumn] = useState(false)
@@ -414,6 +418,8 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
   const httpAudioEngineRef = useRef<HttpAudioTtsEngine | null>(null)
   const wakeLockRef = useRef<WakeLockSentinel | null>(null)
   const preloadedContentRef = useRef(new Map<string, string>())
+  /** 开书时 main 层预取的恢复章正文只播种一次（见 load effect）。 */
+  const prefetchSeededRef = useRef(false)
   /** 正在回源的章节正文（url → Promise），用于让并发请求共用同一次加载。 */
   const contentLoadsRef = useRef(new Map<string, Promise<string | null>>())
   const lastScrollYRef = useRef(0)
@@ -1784,6 +1790,12 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
      * 文档高度同步塌陷，浏览器把 `scrollY` 钳到缩小后的高度上（实测一次性位移 −711px）。
      * 预加载缓存命中的章节本来就是「同步可用」的，不该有任何清空中间态。
      */
+    // 开书预取的恢复章正文（main 层与进度合并并行取回）：按 URL 播种进预加载缓存，
+    // 命中时下方走同步 applyContent 路径——已缓存章节不再经历「清空→骨架→回源」。
+    if (!prefetchSeededRef.current && openBook.prefetchedContent) {
+      preloadedContentRef.current.set(openBook.prefetchedContent.url, openBook.prefetchedContent.content)
+      prefetchSeededRef.current = true
+    }
     const cachedText = preloadedContentRef.current.get(chapter.url)
     if (typeof localStorage !== 'undefined' && localStorage.getItem(SCROLL_DEBUG_KEY) === '1') {
       // 排障：把「加载 effect 每次运行时的章节 / 是否走清空路径 / 从哪触发」记下来
@@ -1821,6 +1833,10 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
       // 平移时不设滚动目标：位置由窗口补偿与「当前章」判定接管，设了会被拉回章首
       initialPagePositionRef.current = seamlessShift ? null : position
       setLoading(false)
+      // 本章正文入预加载缓存（回翻同章零回源）；分页模式顺手预取下一章，
+      // 开在中间进度（既不触发 ≥70% 也不触发 ≤30% 的位置预取）时翻章也不再转圈。
+      preloadedContentRef.current.set(chapter.url, nextContent)
+      if (settings.pageMode === 'paginate') preloadNextChapter(chapter.index)
     }
     const preloaded = preloadedContentRef.current.get(chapter.url)
     if (preloaded) {
@@ -2016,7 +2032,10 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     if (w <= 0) return
     if (loading || !content) return
 
+    const gen = ++measureGenRef.current
     const run = (): void => {
+      // 已被更新的测量调用取代 ⇒ 本链退出，不再碰 columnWidthRef / 状态（见 measureGenRef 注释）。
+      if (gen !== measureGenRef.current) return
       const vp = viewportRef.current
       const bd = bodyRef.current
       if (!vp || !bd) return
@@ -2088,6 +2107,11 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     run()
   }, [columnGap, content, loading, settings.columnMode, settings.fontSize, settings.lineHeight, settings.letterSpacing, settings.paragraphSpacing, settings.maxWidth, settings.contentPadding, settings.font, chapterIndex])
 
+  // fonts.ready / ResizeObserver 走**最新**measurePagination，而不是效果注册时的旧闭包：
+  // 与代次令牌双保险——旧回调即便触发，也只会以最新设置重新测量（或因代次过期直接退出）。
+  const measurePaginationRef = useRef(measurePagination)
+  measurePaginationRef.current = measurePagination
+
   useLayoutEffect(() => {
     if (settings.pageMode !== 'paginate') return
     if (loading || !content) return
@@ -2096,12 +2120,12 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     let fontsCancelled = false
     if (typeof document !== 'undefined' && document.fonts?.ready) {
       void document.fonts.ready.then(() => {
-        if (!fontsCancelled) measurePagination()
+        if (!fontsCancelled) measurePaginationRef.current()
       })
     }
     const viewport = viewportRef.current
     if (!viewport) return
-    const observer = new ResizeObserver(() => measurePagination())
+    const observer = new ResizeObserver(() => measurePaginationRef.current())
     observer.observe(viewport)
     return () => {
       fontsCancelled = true
