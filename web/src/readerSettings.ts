@@ -176,6 +176,18 @@ export function getReaderFontFamily(font: ReaderFont): string {
   return readerFontFamilies[font] || readerFontFamilies.song
 }
 
+export const defaultAppFontFamily = '"Noto Sans SC", Inter, "PingFang SC", "Microsoft YaHei", sans-serif'
+
+export function getAppFontFamily(font: ReaderFont): string {
+  if (font === 'system') return defaultAppFontFamily
+  return readerFontFamilies[font] || readerFontFamilies.song
+}
+
+export function applyAppFontFamily(font: ReaderFont): void {
+  if (typeof document === 'undefined') return
+  document.documentElement.style.setProperty('--app-font-family', getAppFontFamily(font))
+}
+
 export function saveReaderSettings(settings: ReaderSettings): void {
   window.localStorage.setItem(storageKey, JSON.stringify(settings))
 }

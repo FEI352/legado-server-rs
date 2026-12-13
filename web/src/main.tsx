@@ -9,7 +9,7 @@ import { Login } from './Login'
 import { OpenBook, ReaderScreen } from './ReaderScreen'
 import { MangaReaderScreen } from './MangaReaderScreen'
 import { AudiobookPlayerScreen } from './AudiobookPlayerScreen'
-import { loadReaderSettings, ReaderSettings, ReaderTheme, saveReaderSettings } from './readerSettings'
+import { applyAppFontFamily, getAppFontFamily, loadReaderSettings, ReaderSettings, ReaderTheme, saveReaderSettings } from './readerSettings'
 import { syncPwaThemeColor } from './pwaThemeSync'
 import { AppHeader } from './AppHeader'
 import { cleanAuthor, cleanTitle, defaultSearchFilters, filterSearchGroups, isExactMatch, isPopularMatch, SearchFilters, SearchGroup, SortMode, displayChapterTitle } from './searchFilters'
@@ -3539,6 +3539,7 @@ function App() {
   const search = useSearchStore()
 
   useEffect(() => {
+    applyAppFontFamily(settings.font)
     saveReaderSettings(settings)
     if (typeof document !== 'undefined') {
       document.documentElement.classList.remove('theme-light', 'theme-paper', 'theme-dark')
@@ -3546,6 +3547,17 @@ function App() {
       document.body.classList.remove('theme-light', 'theme-paper', 'theme-dark')
       document.body.classList.add(`theme-${settings.theme}`)
       syncPwaThemeColor(settings.theme)
+      try {
+        const family = getAppFontFamily(settings.font)
+        const faces = document.fonts?.check(`16px ${family}`) ? [] : [family]
+        if (faces.length && typeof document.fonts?.load === 'function') {
+          void document.fonts.load(`400 16px ${family}`).catch(() => undefined)
+          void document.fonts.load(`600 16px ${family}`).catch(() => undefined)
+          void document.fonts.load(`700 16px ${family}`).catch(() => undefined)
+        }
+      } catch {
+        /* font preload is best-effort */
+      }
     }
   }, [settings])
 

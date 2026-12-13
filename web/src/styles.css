@@ -14,7 +14,8 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
-  font-family: "Noto Sans SC", Inter, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --app-font-family: "Noto Sans SC", Inter, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: var(--app-font-family);
   color: var(--ink);
   background: var(--canvas);
   font-synthesis: none;
@@ -67,7 +68,7 @@ svg { width: 18px; height: 18px; flex: none; }
   padding: 6px 8px;
   color: var(--ink);
   background: transparent;
-  font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif;
+  font-family: var(--app-font-family);
   font-size: 16px;
   font-weight: 600;
   border-radius: 8px;
@@ -546,7 +547,7 @@ button[aria-busy="true"] {
 .login-panel { width: min(390px, 100%); display: grid; gap: 20px; padding: 38px; background: var(--surface); border: 1px solid var(--line); border-radius: 7px; box-shadow: var(--shadow); }
 .login-mark { display: flex; align-items: center; gap: 10px; color: var(--ink); font-size: 16px; font-weight: 600; }
 .login-mark .app-brand-logo { filter: drop-shadow(0 2px 4px rgba(15, 23, 42, 0.12)); }
-.login-panel h1 { font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif; font-size: 26px; line-height: 1.35; font-weight: 600; }
+.login-panel h1 { font-family: var(--app-font-family); font-size: 26px; line-height: 1.35; font-weight: 600; }
 .login-panel p { color: var(--muted); line-height: 1.7; font-size: 14px; }
 .login-panel label { display: grid; gap: 8px; color: var(--ink); font-size: 13px; font-weight: 600; }
 .login-panel input, .source-filter input, .chapter-search input, .desk-header input { min-width: 0; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--ink); padding: 10px 11px; outline: none; }
@@ -563,13 +564,13 @@ button[aria-busy="true"] {
 .sources-page .source-sidebar { height: 100%; min-height: 0; overflow: hidden; }
 /* 侧栏顶部两行：第一行「书源 + 个数」，第二行三个操作按钮。
    原来是单行 flex + space-between，280px 侧栏放不下 ⇒「书源」被挤成竖排、按钮文字在按钮内折行（实测截图）。 */
-.source-sidebar-heading { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 18px 18px 12px; color: var(--ink); font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif; font-size: 17px; }
+.source-sidebar-heading { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 18px 18px 12px; color: var(--ink); font-family: var(--app-font-family); font-size: 17px; }
 .source-sidebar-title-row { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 /* 个数做成胶囊徽标：它是这一行的信息主体，不再是被挤到角落的小字 */
-.source-sidebar-heading small { padding: 1px 9px; border-radius: 999px; background: var(--surface-muted); color: var(--muted); font-family: Inter, sans-serif; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 18px; }
+.source-sidebar-heading small { padding: 1px 9px; border-radius: 999px; background: var(--surface-muted); color: var(--muted); font-family: var(--app-font-family); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 18px; }
 .sources-content { width: min(1000px, 100%); display: grid; align-content: start; gap: 28px; padding: clamp(28px, 5vw, 68px); margin: 0 auto; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
 .page-title { display: flex; align-items: end; justify-content: space-between; gap: 22px; }
-.page-title h1, .library-hero h1 { font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif; font-size: clamp(28px, 3vw, 38px); font-weight: 600; line-height: 1.2; }
+.page-title h1, .library-hero h1 { font-family: var(--app-font-family); font-size: clamp(28px, 3vw, 38px); font-weight: 600; line-height: 1.2; }
 .page-title p { margin-top: 11px; color: var(--muted); font-size: 14px; }
 .source-sidebar > header { height: 76px; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; border-bottom: 1px solid var(--line); }
 .workspace-brand { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 15px; }
@@ -599,14 +600,14 @@ button[aria-busy="true"] {
 .workspace-topbar { height: 76px; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 0 clamp(22px, 4vw, 62px); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 92%, transparent); }
 .workspace-topbar > div { display: flex; align-items: baseline; gap: 13px; }
 .workspace-topbar span { color: var(--muted); font-size: 13px; }
-.workspace-topbar strong { font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif; font-size: 17px; font-weight: 600; }
+.workspace-topbar strong { font-family: var(--app-font-family); font-size: 17px; font-weight: 600; }
 .workspace-scroll { width: min(1120px, 100%); display: grid; gap: 26px; padding: clamp(22px, 4vw, 52px); margin: 0 auto; }
 .source-editor, .reading-desk { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .subscription-panel { margin-bottom: 22px; padding: 20px 22px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .subscription-page { max-width: 920px; min-height: calc(100vh - 68px); margin: 0 auto; padding: 54px 32px; }
 .subscription-page .subscription-panel { margin-top: 28px; }
 .subscription-panel > header { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
-.subscription-panel h2 { margin-top: 4px; font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif; font-size: 20px; font-weight: 600; }
+.subscription-panel h2 { margin-top: 4px; font-family: var(--app-font-family); font-size: 20px; font-weight: 600; }
 .subscription-panel p { margin-top: 7px; color: var(--muted); font-size: 13px; }
 .subscription-panel form { display: flex; gap: 9px; margin-top: 18px; }
 .subscription-panel form input { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 5px; padding: 9px 11px; background: var(--surface-muted); color: var(--ink); outline: none; }
@@ -645,7 +646,7 @@ button[aria-busy="true"] {
 .online-import-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .source-editor { min-height: 420px; display: grid; grid-template-rows: auto minmax(270px, 1fr) auto; }
 .source-editor > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 22px; border-bottom: 1px solid var(--line); }
-.source-editor h2, .reading-desk h2 { font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif; font-size: 21px; font-weight: 600; }
+.source-editor h2, .reading-desk h2 { font-family: var(--app-font-family); font-size: 21px; font-weight: 600; }
 .source-editor small { display: block; margin-top: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; max-width: 540px; }
 .editor-actions { display: flex; gap: 8px; }
 .source-editor textarea { width: 100%; min-height: 270px; resize: vertical; padding: 21px 22px; background: var(--surface); border: 0; outline: 0; color: var(--ink); font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -670,7 +671,7 @@ button[aria-busy="true"] {
 .search-results > button > svg { color: var(--muted); width: 16px; }
 .book-preview { border-top: 1px solid var(--line); }
 .book-preview > header { display: flex; justify-content: space-between; align-items: center; gap: 18px; padding: 24px 22px 18px; }
-.book-preview h3 { font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif; font-size: 23px; font-weight: 600; }
+.book-preview h3 { font-family: var(--app-font-family); font-size: 23px; font-weight: 600; }
 .book-preview header p { margin-top: 7px; color: var(--muted); font-size: 13px; }
 .book-detail-heading { display: flex; align-items: center; gap: 15px; min-width: 0; }
 .book-detail-cover { width: 66px; height: 88px; flex: none; object-fit: cover; border: 1px solid var(--line); border-radius: 4px; background: var(--accent-soft); }
@@ -776,7 +777,7 @@ button[aria-busy="true"] {
 .library-filter-empty { padding: 30px 20px; color: var(--muted); font-size: 13px; }
 .library-results, .library-book-detail { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
 .library-results > header { display: flex; align-items: center; justify-content: space-between; padding: 17px 20px; border-bottom: 1px solid var(--line); }
-.library-results h2, .library-book-detail h2 { font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif; font-size: 19px; font-weight: 600; }
+.library-results h2, .library-book-detail h2 { font-family: var(--app-font-family); font-size: 19px; font-weight: 600; }
 .library-results header small { color: var(--muted); font-size: 12px; }
 .library-results > div, .library-results-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
 .library-results button.search-result-item, .library-results button { min-height: 82px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 13px 17px; color: var(--ink); background: var(--surface); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; transition: background 0.15s ease, transform 0.2s cubic-bezier(0.2, 0, 0, 1); }
@@ -800,7 +801,7 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
 /* Book Detail Modal Dialog */
 .book-detail-modal { width: min(680px, 94vw); max-height: 88vh; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25); display: flex; flex-direction: column; overflow: hidden; animation: scaleUp 0.2s cubic-bezier(0.25, 1, 0.5, 1); }
 .book-detail-modal-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 18px 22px; border-bottom: 1px solid var(--line); background: var(--surface); flex-shrink: 0; }
-.book-detail-cover-placeholder { width: 66px; height: 88px; flex: none; border: 1px solid var(--line); border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 28px; font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif; display: grid; place-items: center; font-weight: 600; }
+.book-detail-cover-placeholder { width: 66px; height: 88px; flex: none; border: 1px solid var(--line); border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 28px; font-family: var(--app-font-family); display: grid; place-items: center; font-weight: 600; }
 .book-detail-header-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .book-detail-header-actions .primary-button { height: 38px; padding: 0 16px; font-size: 13px; }
 .book-detail-header-actions .shelf-toggle-btn {
@@ -901,11 +902,11 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
 
 .source-switcher { padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .source-switcher > header { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
-.source-switcher h2 { margin-top: 4px; font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif; font-size: 20px; font-weight: 600; }
+.source-switcher h2 { margin-top: 4px; font-family: var(--app-font-family); font-size: 20px; font-weight: 600; }
 .source-switcher .source-choice-list { margin: 16px 0 0; }
 .shelf-empty { min-height: 280px; display: grid; place-items: center; align-content: center; gap: 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); text-align: center; }
 .shelf-empty svg { width: 32px; height: 32px; color: var(--accent); }
-.shelf-empty h2 { font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif; font-weight: 600; }
+.shelf-empty h2 { font-family: var(--app-font-family); font-weight: 600; }
 .shelf-empty p { color: var(--muted); font-size: 14px; }
 
 /* Bookshelf Grid & Split Cards */
@@ -920,7 +921,7 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
 .shelf-card-cover { position: relative; width: 100%; aspect-ratio: 3 / 4; cursor: pointer; overflow: hidden; background: var(--accent-soft); display: grid; place-items: center; user-select: none; }
 .shelf-card-cover img { width: 100%; height: 100%; object-fit: cover; transition: transform .3s ease; }
 .shelf-card-cover:hover img { transform: scale(1.04); }
-.cover-fallback { font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif; font-size: 30px; color: var(--accent); font-weight: 600; }
+.cover-fallback { font-family: var(--app-font-family); font-size: 30px; color: var(--accent); font-weight: 600; }
 .shelf-card-badge { position: absolute; bottom: 6px; right: 6px; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 550; backdrop-filter: blur(8px); box-shadow: 0 2px 6px rgba(0,0,0,.15); }
 .shelf-card-badge.ready { background: rgba(36, 140, 72, 0.88); color: #fff; }
 .shelf-card-badge.caching { background: rgba(204, 130, 10, 0.9); color: #fff; }
@@ -1083,7 +1084,7 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes scaleUp { from { transform: scale(0.95); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 .manage-sheet-header { display: grid; grid-template-columns: 46px minmax(0, 1fr) 32px; gap: 14px; align-items: center; padding: 16px 18px; border-bottom: 1px solid var(--line); }
-.manage-sheet-cover { width: 46px; aspect-ratio: 3 / 4; border-radius: 5px; overflow: hidden; background: var(--accent-soft); display: grid; place-items: center; font-size: 18px; color: var(--accent); font-family: Georgia, serif; }
+.manage-sheet-cover { width: 46px; aspect-ratio: 3 / 4; border-radius: 5px; overflow: hidden; background: var(--accent-soft); display: grid; place-items: center; font-size: 18px; color: var(--accent); font-family: var(--app-font-family); }
 .manage-sheet-cover img { width: 100%; height: 100%; object-fit: cover; }
 .manage-sheet-info h3 { margin: 0; font-size: 16px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .manage-sheet-info p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
@@ -1112,7 +1113,7 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
 .edit-cover-section { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 18px; align-items: start; }
 .edit-cover-preview-box { display: flex; flex-direction: column; gap: 8px; align-items: center; }
 .edit-cover-preview-box img, .edit-cover-fallback { width: 88px; height: 118px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1); }
-.edit-cover-fallback { display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-size: 32px; font-family: Georgia, serif; font-weight: bold; }
+.edit-cover-fallback { display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-size: 32px; font-family: var(--app-font-family); font-weight: bold; }
 .clear-cover-btn, .reset-cover-btn { font-size: 11px; padding: 3px 8px; border-radius: 4px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
 .clear-cover-btn:hover { color: var(--danger); border-color: var(--danger); }
 .reset-cover-btn:hover { color: var(--accent); border-color: var(--accent); }
@@ -1218,7 +1219,7 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
   transition: transform .25s ease, opacity .25s ease;
 }
 .reader-workspace.toolbars-hidden .reader-header { transform: translateY(-100%); opacity: 0; pointer-events: none; }
-.reader-header-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 15px; font-weight: 600; font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif; }
+.reader-header-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 15px; font-weight: 600; font-family: var(--app-font-family); }
 .reader-header-left, .reader-header-actions { display: flex; align-items: center; gap: 4px; }
 .reader-header-actions { justify-content: flex-end; }
 .reader-icon-button { width: 36px; height: 36px; display: grid; place-items: center; padding: 0; color: var(--ink); background: transparent; border-radius: 6px; }
@@ -1253,7 +1254,7 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
   margin: 0;
   font-size: 17px;
   font-weight: 700;
-  font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif;
+  font-family: var(--app-font-family);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1992,7 +1993,7 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
   .mobile-reader-nav button { display: grid; place-items: center; align-content: center; gap: 3px; padding: 6px 0; background: transparent; color: var(--muted); font-size: 10px; cursor: pointer; border: 0; }
   .mobile-reader-nav button:first-child { color: var(--accent); }
   .mobile-reader-nav svg { width: 18px; height: 18px; }
-  .mobile-reader-nav .aa { font-family: Georgia, serif; font-size: 16px; line-height: 18px; font-weight: 600; }
+  .mobile-reader-nav .aa { font-family: var(--app-font-family); font-size: 16px; line-height: 18px; font-weight: 600; }
 }
 @media (max-width: 420px) {
   .login-panel { padding: 30px 24px; }
@@ -2083,7 +2084,7 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
   margin-bottom: 4px;
 }
 .source-switch-kicker svg { width: 14px; height: 14px; }
-.source-switch-header h2 { margin: 0; font-size: 18px; font-weight: 700; font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif; }
+.source-switch-header h2 { margin: 0; font-size: 18px; font-weight: 700; font-family: var(--app-font-family); }
 .source-switch-header small { color: var(--muted); font-size: 12px; margin-top: 2px; display: block; }
 .source-search-banner {
   padding: 10px 20px;
@@ -5605,7 +5606,7 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
 
 .network-import-title {
   margin: 0;
-  font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif;
+  font-family: var(--app-font-family);
   font-size: 21px;
   font-weight: 600;
   color: var(--ink);
@@ -6425,7 +6426,7 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
   place-items: center;
   color: var(--accent);
   font-size: 14px;
-  font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif;
+  font-family: var(--app-font-family);
 }
 .bookmark-book-cover.large { width: 56px; font-size: 20px; }
 .bookmark-book-cover-img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -6448,7 +6449,7 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
   margin: 0;
   font-size: 17px;
   font-weight: 700;
-  font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif;
+  font-family: var(--app-font-family);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6814,7 +6815,7 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
 .audiobook-cover-section { flex-shrink: 0; animation: audiobook-fade .5s ease; }
 .audiobook-cover-wrapper { position: relative; width: min(240px, 54vw); aspect-ratio: 1 / 1; border-radius: 20px; overflow: hidden; background: var(--accent-soft); box-shadow: var(--shadow), 0 20px 60px color-mix(in srgb, var(--ink) 22%, transparent); }
 .audiobook-cover { display: block; width: 100%; height: 100%; object-fit: cover; }
-.audiobook-cover-fallback { display: grid; place-items: center; font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif; font-size: 76px; font-weight: 600; color: var(--accent); }
+.audiobook-cover-fallback { display: grid; place-items: center; font-family: var(--app-font-family); font-size: 76px; font-weight: 600; color: var(--accent); }
 .audiobook-cover-overlay { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(transparent 52%, color-mix(in srgb, var(--ink) 32%, transparent)); }
 .audiobook-playing { position: absolute; right: 13px; bottom: 13px; display: flex; gap: 3px; opacity: 0; transition: opacity .3s ease; }
 .audiobook-playing.active { opacity: 1; }
@@ -6920,7 +6921,7 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
   margin: 0;
   font-size: 17px;
   font-weight: 700;
-  font-family: Georgia, "Noto Serif SC", "Source Han Serif SC", serif;
+  font-family: var(--app-font-family);
   white-space: nowrap;
 }
 .global-search-scope {
