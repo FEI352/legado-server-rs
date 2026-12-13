@@ -25,6 +25,7 @@ import {
 } from './readerScrollStream'
 import type { ScrollStreamSlot } from './readerScrollStream'
 import { clampScrollPosition, defaultReaderSettings, getReaderFontFamily, ReaderSettings, scrollPosition, TtsEngineType } from './readerSettings'
+import { convertParagraphText } from './zhConvert'
 import { SourceSwitchModal, switchBookSource } from './sourceSwitch'
 import { toast } from './Toast'
 import { processChapterForTts, TtsChapterData } from './ttsTextProcessor'
@@ -128,6 +129,7 @@ function ReaderSettingsControls({
     </section>
     <section className="setting-section"><span className="setting-label">{t('reader.pageMode', '翻页方式')}</span><div className="page-modes"><button className={settings.pageMode === 'scroll' ? 'selected' : ''} onClick={() => update({ pageMode: 'scroll' })}>{t('reader.pageScroll', '连续滚动')}</button><button className={settings.pageMode === 'paginate' ? 'selected' : ''} onClick={() => update({ pageMode: 'paginate' })}>{t('reader.pagePaginate', '平移分页')}</button></div><small className="setting-hint">{settings.pageMode === 'paginate' ? t('reader.pagePaginateHint', '左右轻扫或点击屏幕两侧平滑翻页') : t('reader.pageScrollHint', '垂直滚动阅读，点击上下可快速翻滚')}</small></section>
     <section className="setting-section"><span className="setting-label">{t('reader.columnMode', '分栏排版')}</span><div className="page-modes column-modes"><button className={settings.columnMode === 'auto' ? 'selected' : ''} onClick={() => update({ columnMode: 'auto' })}>{t('reader.columnAuto', '自适应')}</button><button className={settings.columnMode === 'single' ? 'selected' : ''} onClick={() => update({ columnMode: 'single' })}>{t('reader.columnSingle', '单栏')}</button><button className={settings.columnMode === 'double' ? 'selected' : ''} onClick={() => update({ columnMode: 'double' })}>{t('reader.columnDouble', '双栏')}</button></div><small className="setting-hint">{settings.columnMode === 'auto' ? t('reader.columnAutoHint', '宽屏 (≥800px) 自动开启双页分栏') : settings.columnMode === 'double' ? t('reader.columnDoubleHint', '固定双栏双页排版') : t('reader.columnSingleHint', '固定单栏排版')}</small></section>
+        <section className="setting-section"><span className="setting-label">{t('reader.scriptConvert', '简繁转换')}</span><div className="page-modes column-modes"><button className={(settings.scriptConvertMode ?? 'off') === 'off' ? 'selected' : ''} onClick={() => update({ scriptConvertMode: 'off' })}>{t('reader.scriptConvertOff', '关闭')}</button><button className={settings.scriptConvertMode === 't2s' ? 'selected' : ''} onClick={() => update({ scriptConvertMode: 't2s' })}>{t('reader.scriptConvertT2S', '繁转简')}</button><button className={settings.scriptConvertMode === 's2t' ? 'selected' : ''} onClick={() => update({ scriptConvertMode: 's2t' })}>{t('reader.scriptConvertS2T', '简转繁')}</button></div><small className="setting-hint">{(settings.scriptConvertMode ?? 'off') === 'off' ? t('reader.scriptConvertOffHint', '保持原文显示') : settings.scriptConvertMode === 't2s' ? t('reader.scriptConvertT2SHint', '繁体转简体显示') : t('reader.scriptConvertS2THint', '简体转繁体显示')}</small></section>
     {onOpenReplaceRules && (
       <section className="setting-section">
         <span className="setting-label">{t('reader.contentPurify', '内容净化')}</span>
@@ -189,6 +191,7 @@ function ReaderContentSkeleton() {
 
 export interface VirtualChapterListProps {
   chapters: Chapter[]
+  scriptConvertMode?: ReaderSettings['scriptConvertMode']
   activeChapterIndex: number
   cachedUrlsSet?: Set<string>
   onSelect: (index: number) => void
@@ -200,6 +203,7 @@ export interface VirtualChapterListProps {
 
 export function VirtualChapterList({
   chapters,
+  scriptConvertMode,
   activeChapterIndex,
   cachedUrlsSet,
   onSelect,
@@ -271,7 +275,7 @@ export function VirtualChapterList({
       }
     }
     return items
-  }, [chapters, startIndex, endIndex])
+  }, [chapters, startIndex, endIndex, scriptConvertMode])
 
   return (
     <nav
@@ -289,10 +293,10 @@ export function VirtualChapterList({
             style={{ height: itemHeight }}
             className={`reader-chapter-item ${chapter.index === activeChapterIndex ? 'current' : ''} ${isCached ? 'cached' : ''}`}
             onClick={() => onSelect(chapter.index)}
-            title={`${formatChapterTitle(chapter.title)}${isCached ? ' ' + t('reader.cachedBadgeParens', '(已离线缓存)') : ''}`}
+            title={`${convertParagraphText(formatChapterTitle(chapter.title), scriptConvertMode)}${isCached ? ' ' + t('reader.cachedBadgeParens', '(已离线缓存)') : ''}`}
           >
             <i />
-            <span className="reader-chapter-title">{formatChapterTitle(chapter.title)}</span>
+            <span className="reader-chapter-title">{convertParagraphText(formatChapterTitle(chapter.title), scriptConvertMode)}</span>
             {isCached && <span className="chapter-cached-badge" title={t('reader.cachedBadge', '已离线缓存')} />}
           </button>
         )
@@ -545,6 +549,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
   const safeChapterIndex = Math.max(0, Math.min(Math.max(0, currentBook.chapters.length - 1), chapterIndex))
   const chapter = currentBook.chapters[safeChapterIndex]
   const bookName = currentBook.details.name || t('reader.defaultBookName', '书籍正文')
+  const displayBookName = convertParagraphText(bookName, settings.scriptConvertMode)
 
   // 当章节数过少时（如历史旧缓存残留），自动从服务端对齐最新全量目录
   useEffect(() => {
@@ -612,12 +617,12 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
   }, [cacheStatus.state, syncCacheStatus])
 
   useEffect(() => {
-    const title = chapter?.title ? `${bookName} - ${formatChapterTitle(chapter.title)} | ${t('reader.serverTitle', '阅读服务器')}` : `${bookName} | ${t('reader.serverTitle', '阅读服务器')}`
+    const title = chapter?.title ? `${displayBookName} - ${convertParagraphText(formatChapterTitle(chapter.title), settings.scriptConvertMode)} | ${t('reader.serverTitle', '阅读服务器')}` : `${displayBookName} | ${t('reader.serverTitle', '阅读服务器')}`
     document.title = title
     return () => {
       document.title = t('reader.serverTitle', '阅读服务器')
     }
-  }, [bookName, chapter?.title, t])
+  }, [displayBookName, chapter?.title, settings.scriptConvertMode, t])
 
   const filteredChapters = useMemo(() => {
     const query = deferredQuery.trim().toLowerCase()
@@ -637,8 +642,9 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     // 新章 applyContent 原子替换）；非 loading 且未对齐当前章时仍不渲染（防错章）。
     if (!content || !loadedChapterUrl || (!isCurrentChapterLoaded && !loading)) return []
     // 与相邻章共用同一个切分实现：两边口径必须同源，否则窗口平移时段落会跳
-    return splitParagraphs(content)
-  }, [content, isCurrentChapterLoaded, loadedChapterUrl, loading])
+    // 简繁转换只改显示（raw content 状态不变），关闭即恢复原文。
+    return splitParagraphs(content).map(line => convertParagraphText(line, settings.scriptConvertMode))
+  }, [content, isCurrentChapterLoaded, loadedChapterUrl, loading, settings.scriptConvertMode])
 
   /**
    * 连续流的渲染清单：从 `head` 到 `tail` 逐章列出「渲染正文」还是「等高占位」。
@@ -666,8 +672,8 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
       const text = collapsed ? undefined : scrollText.get(index)
       entries.push({
         index,
-        title: chapter.title,
-        paragraphs: text ?? null,
+        title: convertParagraphText(chapter.title, settings.scriptConvertMode),
+        paragraphs: text ? text.map(line => convertParagraphText(line, settings.scriptConvertMode)) : null,
         /*
          * ⚠️ 这里只认**真实量到的高度**，绝不能用估算值兜底。
          *
@@ -685,12 +691,12 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
       })
     }
     return entries
-  }, [scrollStream, scrollText, scrollPlaceholders, currentBook.chapters, chapterIndex])
+  }, [scrollStream, scrollText, scrollPlaceholders, currentBook.chapters, chapterIndex, settings.scriptConvertMode])
 
   /** 当前章在流里的段落（TTS / 高亮 / 点选的唯一权威）。 */
   const liveScrollParagraphs = useMemo(
-    () => scrollText.get(chapterIndex) ?? paragraphs,
-    [scrollText, chapterIndex, paragraphs],
+    () => (scrollText.get(chapterIndex) ?? paragraphs).map(line => convertParagraphText(line, settings.scriptConvertMode)),
+    [scrollText, chapterIndex, paragraphs, settings.scriptConvertMode],
   )
 
   /**
@@ -2131,11 +2137,16 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
         setPageIndex(curr => Math.min(curr, layout.pageCount - 1))
       }
 
-      setLayoutReadySig(`${chapterIndex}|${settings.columnMode}|${settings.fontSize}|${settings.lineHeight}|${settings.letterSpacing}|${settings.paragraphSpacing}|${settings.maxWidth}|${settings.contentPadding}|${settings.font}`)
+      setLayoutReadySig(`${chapterIndex}|${settings.columnMode}|${settings.fontSize}|${settings.lineHeight}|${settings.letterSpacing}|${settings.paragraphSpacing}|${settings.maxWidth}|${settings.contentPadding}|${settings.font}|${settings.scriptConvertMode ?? 'off'}`)
     }
 
     run()
-  }, [columnGap, content, loading, settings.columnMode, settings.fontSize, settings.lineHeight, settings.letterSpacing, settings.paragraphSpacing, settings.maxWidth, settings.contentPadding, settings.font, chapterIndex])
+  }, [columnGap, content, loading, settings.columnMode, settings.fontSize, settings.lineHeight, settings.letterSpacing, settings.paragraphSpacing, settings.maxWidth, settings.contentPadding, settings.font, settings.scriptConvertMode, chapterIndex])
+
+  // fonts.ready / ResizeObserver 走**最新**measurePagination，而不是效果注册时的旧闭包：
+  // 与代次令牌双保险——旧回调即便触发，也只会以最新设置重新测量（或因代次过期直接退出）。
+  const measurePaginationRef = useRef(measurePagination)
+  measurePaginationRef.current = measurePagination
 
   // fonts.ready / ResizeObserver 走**最新**measurePagination，而不是效果注册时的旧闭包：
   // 与代次令牌双保险——旧回调即便触发，也只会以最新设置重新测量（或因代次过期直接退出）。
@@ -2174,6 +2185,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     settings.columnMode,
     settings.sidebarPinned,
     settings.font,
+    settings.scriptConvertMode,
     measurePagination,
     bookmarkJumpTick,
   ])
@@ -2626,7 +2638,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     }
   }, [chapterIndex, isDraggingSlider])
 
-  const paginateLayoutSig = `${chapterIndex}|${settings.columnMode}|${settings.fontSize}|${settings.lineHeight}|${settings.letterSpacing}|${settings.paragraphSpacing}|${settings.maxWidth}|${settings.contentPadding}|${settings.font}`
+  const paginateLayoutSig = `${chapterIndex}|${settings.columnMode}|${settings.fontSize}|${settings.lineHeight}|${settings.letterSpacing}|${settings.paragraphSpacing}|${settings.maxWidth}|${settings.contentPadding}|${settings.font}|${settings.scriptConvertMode ?? 'off'}`
   // pending 期间布局签名必然不匹配（章码已切、量测未跑）：此时按未就绪处理会把轨道
   // transform 强制归零，旧页瞬间跳回第一页——与正文被清空叠加成二次抽搐。pending 即就绪。
   const paginationReady = layoutReadySig === paginateLayoutSig || chapterTurn === 'pending'
@@ -2637,7 +2649,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     : chapter
   const totalChapters = currentBook.chapters.length
   const displayChapterIndex = isDraggingSlider ? sliderChapterIndex : chapterIndex
-  const displayChapterTitle = formatChapterTitle(currentBook.chapters[displayChapterIndex]?.title || '')
+  const displayChapterTitle = convertParagraphText(formatChapterTitle(currentBook.chapters[displayChapterIndex]?.title || ''), settings.scriptConvertMode)
 
   const handleSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = parseInt(e.target.value, 10)
@@ -2679,7 +2691,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
           onClick={() => setShowContentSearch(true)}
         />
       </div>
-      <strong className="reader-header-title" title={bookName}>{bookName}</strong>
+      <strong className="reader-header-title" title={displayBookName}>{displayBookName}</strong>
       <div className="reader-header-actions">
         <IconButton label={t('reader.switchSource', '切换书源')} icon="sliders" onClick={() => setShowSourceSwitch(true)} />
         <IconButton label={t('reader.bookmarks', '书签')} icon="bookmark" onClick={() => setShowBookmarks(true)} />
@@ -2721,6 +2733,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
       </div>
       <VirtualChapterList
         chapters={filteredChapters}
+        scriptConvertMode={settings.scriptConvertMode}
         activeChapterIndex={chapterIndex}
         cachedUrlsSet={cachedChapterUrls}
         onSelect={index => {
@@ -2926,7 +2939,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
             >
               <div className={`reader-paginated-track ${chapterTurn ? 'is-turning' : ''}`} style={{ transform: `translateX(-${paginationReady ? pageIndex * stride : 0}px)` }}>
                 <article ref={bodyRef} className={`reader-paginated-column-body font-${settings.font}`} style={{ columnWidth: `${columnWidth}px`, columnGap: `${columnGap}px` }}>
-                  <h1>{displayedChapter ? formatChapterTitle(displayedChapter.title) : ''}</h1>
+                  <h1>{displayedChapter ? convertParagraphText(formatChapterTitle(displayedChapter.title), settings.scriptConvertMode) : ''}</h1>
                   {loading && showLoadingSkeleton && <ReaderContentSkeleton />}
                   {message && <p className="reader-error">{message}</p>}
                   {paragraphs.map((line, index) => (
@@ -2944,7 +2957,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
             </div>
           </div>
           <footer className="reader-paginated-footer">
-            <span>{displayedChapter ? formatChapterTitle(displayedChapter.title) : ''}</span>
+            <span>{displayedChapter ? convertParagraphText(formatChapterTitle(displayedChapter.title), settings.scriptConvertMode) : ''}</span>
             <span>{pageIndex + 1} / {pageCount}</span>
           </footer>
         </div>

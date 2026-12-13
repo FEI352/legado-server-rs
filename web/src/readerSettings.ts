@@ -2,6 +2,7 @@ export type ReaderTheme = 'light' | 'paper' | 'dark'
 export type ReaderFont = 'song' | 'hei' | 'kai' | 'fangsong' | 'system'
 export type ReaderPageMode = 'scroll' | 'paginate'
 export type ReaderColumnMode = 'auto' | 'single' | 'double'
+export type ReaderScriptConvertMode = 'off' | 't2s' | 's2t'
 export type TtsEngineType = 'webSpeech' | 'edge' | 'custom'
 
 export type ReaderSettings = {
@@ -15,6 +16,7 @@ export type ReaderSettings = {
   pageMode: ReaderPageMode
   maxWidth: number
   columnMode: ReaderColumnMode
+  scriptConvertMode?: ReaderScriptConvertMode
   sidebarPinned: boolean
   ttsEngine: TtsEngineType
   ttsVoice: string
@@ -41,6 +43,7 @@ export const defaultReaderSettings: ReaderSettings = {
   pageMode: 'scroll',
   maxWidth: 860,
   columnMode: 'auto',
+  scriptConvertMode: 'off',
   sidebarPinned: false,
   ttsEngine: 'edge',
   ttsVoice: 'zh-CN-XiaoxiaoNeural',
@@ -74,6 +77,11 @@ export function parsePageMode(mode: unknown): ReaderPageMode {
 export function parseColumnMode(mode: unknown): ReaderColumnMode {
   if (mode === 'single' || mode === 'double' || mode === 'auto') return mode
   return 'auto'
+}
+
+export function parseScriptConvertMode(mode: unknown): ReaderScriptConvertMode {
+  if (mode === 't2s' || mode === 's2t') return mode
+  return 'off'
 }
 
 export function parseMaxWidth(width: unknown): number {
@@ -127,6 +135,7 @@ export function loadReaderSettings(): ReaderSettings {
       pageMode: parsePageMode(saved.pageMode),
       maxWidth: parseMaxWidth(saved.maxWidth),
       columnMode: parseColumnMode(saved.columnMode),
+      scriptConvertMode: parseScriptConvertMode(saved.scriptConvertMode),
       sidebarPinned: typeof saved.sidebarPinned === 'boolean' ? saved.sidebarPinned : defaultReaderSettings.sidebarPinned,
       ttsEngine,
       ttsVoice,

@@ -18,6 +18,7 @@ import {
   parseReaderFont,
   parsePageMode,
   parseColumnMode,
+  parseScriptConvertMode,
   parseMaxWidth,
   loadReaderSettings,
   saveReaderSettings,
@@ -71,6 +72,12 @@ test('reader settings - parsing, math clamping and localStorage persistence', ()
   assert.equal(parseColumnMode('double'), 'double')
   assert.equal(parseColumnMode('invalid'), 'auto')
 
+  assert.equal(parseScriptConvertMode('t2s'), 't2s')
+  assert.equal(parseScriptConvertMode('s2t'), 's2t')
+  assert.equal(parseScriptConvertMode('invalid'), 'off')
+  assert.equal(parseScriptConvertMode(undefined), 'off')
+  assert.equal(defaultReaderSettings.scriptConvertMode, 'off')
+
   assert.equal(parseMaxWidth(1000), 1000)
   assert.equal(parseMaxWidth(200), 560)
   assert.equal(parseMaxWidth(3000), 1400)
@@ -94,10 +101,11 @@ test('reader settings - parsing, math clamping and localStorage persistence', ()
     const loadedDefault = loadReaderSettings()
     assert.equal(loadedDefault.theme, 'light')
 
-    saveReaderSettings({ ...defaultReaderSettings, theme: 'dark', fontSize: 24 })
+    saveReaderSettings({ ...defaultReaderSettings, theme: 'dark', fontSize: 24, scriptConvertMode: 't2s' })
     const loadedSaved = loadReaderSettings()
     assert.equal(loadedSaved.theme, 'dark')
     assert.equal(loadedSaved.fontSize, 24)
+    assert.equal(loadedSaved.scriptConvertMode, 't2s')
   } finally {
     globalThis.window = originalWindow
   }

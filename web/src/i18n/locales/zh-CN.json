@@ -639,7 +639,14 @@
     "jumpToBookmark": "跳转到书签",
     "editBookmark": "编辑书签",
     "deleteBookmarkTitle": "删除书签",
-    "deleteBookmarkMessage": "确认删除这条书签？"
+    "deleteBookmarkMessage": "确认删除这条书签？",
+    "scriptConvert": "简繁转换",
+    "scriptConvertOff": "关闭",
+    "scriptConvertT2S": "繁转简",
+    "scriptConvertS2T": "简转繁",
+    "scriptConvertOffHint": "保持原文显示",
+    "scriptConvertT2SHint": "繁体转简体显示",
+    "scriptConvertS2THint": "简体转繁体显示"
   },
   "tts": {
     "title": "听书设置",

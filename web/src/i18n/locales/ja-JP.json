@@ -639,7 +639,14 @@
     "jumpToBookmark": "しおりへ移動",
     "editBookmark": "しおりを編集",
     "deleteBookmarkTitle": "しおりを削除",
-    "deleteBookmarkMessage": "このしおりを削除しますか？"
+    "deleteBookmarkMessage": "このしおりを削除しますか？",
+    "scriptConvert": "簡繁変換",
+    "scriptConvertOff": "オフ",
+    "scriptConvertT2S": "繁→簡",
+    "scriptConvertS2T": "簡→繁",
+    "scriptConvertOffHint": "原文のまま表示",
+    "scriptConvertT2SHint": "繁体字を簡体字に変換",
+    "scriptConvertS2THint": "簡体字を繁体字に変換"
   },
   "tts": {
     "title": "朗読設定",

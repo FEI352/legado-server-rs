@@ -639,7 +639,14 @@
     "jumpToBookmark": "跳轉到書籤",
     "editBookmark": "編輯書籤",
     "deleteBookmarkTitle": "刪除書籤",
-    "deleteBookmarkMessage": "確認刪除這條書籤？"
+    "deleteBookmarkMessage": "確認刪除這條書籤？",
+    "scriptConvert": "簡繁轉換",
+    "scriptConvertOff": "關閉",
+    "scriptConvertT2S": "繁轉簡",
+    "scriptConvertS2T": "簡轉繁",
+    "scriptConvertOffHint": "保持原文顯示",
+    "scriptConvertT2SHint": "繁體轉簡體顯示",
+    "scriptConvertS2THint": "簡體轉繁體顯示"
   },
   "tts": {
     "title": "聽書設定",
