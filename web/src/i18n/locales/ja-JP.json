@@ -87,7 +87,15 @@
     "webdavTitle": "WebDAV ファイル",
     "openMenu": "メニューを開く",
     "closeMenu": "メニューを閉じる",
-    "bookmarks": "しおり"
+    "bookmarks": "しおり",
+    "shelfLayout": "本棚レイアウト",
+    "shelfColumnsAuto": "自動",
+    "shelfColumns6": "6 列",
+    "shelfColumns8": "8 列",
+    "shelfColumns9": "9 列",
+    "shelfColumns10": "10 列",
+    "shelfColumns12": "12 列",
+    "shelfColumnsHint": "自動は画面幅で9–10列優先；固定列数は狭い画面で自動縮小"
   },
   "login": {
     "brand": "リーダーサーバー",

@@ -3,6 +3,7 @@ export type ReaderFont = 'song' | 'hei' | 'kai' | 'fangsong' | 'system'
 export type ReaderPageMode = 'scroll' | 'paginate'
 export type ReaderColumnMode = 'auto' | 'single' | 'double'
 export type ReaderScriptConvertMode = 'off' | 't2s' | 's2t'
+export type ShelfColumnsMode = 'auto' | 6 | 8 | 9 | 10 | 12
 export type TtsEngineType = 'webSpeech' | 'edge' | 'custom'
 
 export type ReaderSettings = {
@@ -17,6 +18,7 @@ export type ReaderSettings = {
   maxWidth: number
   columnMode: ReaderColumnMode
   scriptConvertMode?: ReaderScriptConvertMode
+  shelfColumnsMode?: ShelfColumnsMode
   sidebarPinned: boolean
   ttsEngine: TtsEngineType
   ttsVoice: string
@@ -44,6 +46,7 @@ export const defaultReaderSettings: ReaderSettings = {
   maxWidth: 860,
   columnMode: 'auto',
   scriptConvertMode: 'off',
+  shelfColumnsMode: 'auto',
   sidebarPinned: false,
   ttsEngine: 'edge',
   ttsVoice: 'zh-CN-XiaoxiaoNeural',
@@ -82,6 +85,12 @@ export function parseColumnMode(mode: unknown): ReaderColumnMode {
 export function parseScriptConvertMode(mode: unknown): ReaderScriptConvertMode {
   if (mode === 't2s' || mode === 's2t') return mode
   return 'off'
+}
+
+export function parseShelfColumnsMode(mode: unknown): ShelfColumnsMode {
+  if (mode === 6 || mode === 8 || mode === 9 || mode === 10 || mode === 12) return mode
+  if (mode === '6' || mode === '8' || mode === '9' || mode === '10' || mode === '12') return Number(mode) as ShelfColumnsMode
+  return 'auto'
 }
 
 export function parseMaxWidth(width: unknown): number {
@@ -136,6 +145,7 @@ export function loadReaderSettings(): ReaderSettings {
       maxWidth: parseMaxWidth(saved.maxWidth),
       columnMode: parseColumnMode(saved.columnMode),
       scriptConvertMode: parseScriptConvertMode(saved.scriptConvertMode),
+      shelfColumnsMode: parseShelfColumnsMode(saved.shelfColumnsMode),
       sidebarPinned: typeof saved.sidebarPinned === 'boolean' ? saved.sidebarPinned : defaultReaderSettings.sidebarPinned,
       ttsEngine,
       ttsVoice,

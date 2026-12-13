@@ -2148,11 +2148,6 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
   const measurePaginationRef = useRef(measurePagination)
   measurePaginationRef.current = measurePagination
 
-  // fonts.ready / ResizeObserver 走**最新**measurePagination，而不是效果注册时的旧闭包：
-  // 与代次令牌双保险——旧回调即便触发，也只会以最新设置重新测量（或因代次过期直接退出）。
-  const measurePaginationRef = useRef(measurePagination)
-  measurePaginationRef.current = measurePagination
-
   useLayoutEffect(() => {
     if (settings.pageMode !== 'paginate') return
     if (loading || !content) return

@@ -5,7 +5,7 @@ import { Icon } from './icons'
 import { Logo } from './Logo'
 import { checkForAppUpdate, promptPwaInstall, subscribePwaInstall } from './PwaManager'
 import { toast } from './Toast'
-import type { ReaderSettings } from './readerSettings'
+import type { ReaderSettings, ShelfColumnsMode } from './readerSettings'
 import { SUPPORTED_LOCALES, type SupportedLocale, changeAppLanguage, getCurrentLocale } from './i18n'
 import { api } from './api'
 
@@ -21,6 +21,15 @@ export interface AppHeaderProps {
   onOpenOfflineCache?: () => void
   onLogout: () => void
 }
+
+export const SHELF_COLUMN_OPTIONS: ReadonlyArray<{ id: ShelfColumnsMode; label: string; key: string }> = [
+  { id: 'auto', label: '自动', key: 'header.shelfColumnsAuto' },
+  { id: 6, label: '6 列', key: 'header.shelfColumns6' },
+  { id: 8, label: '8 列', key: 'header.shelfColumns8' },
+  { id: 9, label: '9 列', key: 'header.shelfColumns9' },
+  { id: 10, label: '10 列', key: 'header.shelfColumns10' },
+  { id: 12, label: '12 列', key: 'header.shelfColumns12' },
+]
 
 export const APP_THEMES: ReadonlyArray<{ id: ReaderSettings['theme']; name: string; key: string }> = [
   { id: 'light', name: '晓白', key: 'header.themeLight' },
@@ -111,6 +120,10 @@ export function AppHeader({
     onSettingsChange({ ...settings, theme })
   }
 
+  const handleShelfColumnsChange = (mode: ShelfColumnsMode) => {
+    onSettingsChange({ ...settings, shelfColumnsMode: mode })
+  }
+
   const handleLanguageChange = async (locale: SupportedLocale) => {
     await changeAppLanguage(locale)
     try {
@@ -184,6 +197,31 @@ export function AppHeader({
               )
             })}
           </div>
+        </div>
+
+        <div className="menu-divider" />
+
+        <div className="menu-section">
+          <div className="menu-section-label">{t('header.shelfLayout', '书架布局')}</div>
+          <div className="menu-columns-grid" role="radiogroup" aria-label={t('header.shelfLayout', '书架布局')}>
+            {SHELF_COLUMN_OPTIONS.map(opt => {
+              const isSelected = (settings.shelfColumnsMode ?? 'auto') === opt.id
+              return (
+                <button
+                  key={String(opt.id)}
+                  type="button"
+                  className={`menu-columns-btn ${isSelected ? 'selected' : ''}`}
+                  role="radio"
+                  aria-checked={isSelected}
+                  onClick={() => handleShelfColumnsChange(opt.id)}
+                >
+                  <span>{t(opt.key, opt.label)}</span>
+                  {isSelected && <Icon name="check" className="theme-check-icon" />}
+                </button>
+              )
+            })}
+          </div>
+          <small className="menu-section-hint">{t('header.shelfColumnsHint', '自动按屏宽 9–10 列优先；固定列数在窄屏自动收窄')}</small>
         </div>
 
         <div className="menu-divider" />

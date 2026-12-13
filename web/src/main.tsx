@@ -2504,7 +2504,7 @@ function BatchMoveGroupModal({
  */
 const CACHE_POLL_GRACE_MS = 30_000
 
-function ShelfPage({ onOpen, theme }: { onOpen: (item: BookshelfItem, jump?: BookmarkJumpTarget) => void; theme: ReaderTheme }) {
+function ShelfPage({ onOpen, theme, shelfColumnsMode }: { onOpen: (item: BookshelfItem, jump?: BookmarkJumpTarget) => void; theme: ReaderTheme; shelfColumnsMode?: import('./readerSettings').ShelfColumnsMode }) {
   const { t } = useTranslation()
   const [items, setItems] = useState<BookshelfItem[]>([])
   const [groups, setGroups] = useState<BookGroup[]>([])
@@ -3176,7 +3176,11 @@ function ShelfPage({ onOpen, theme }: { onOpen: (item: BookshelfItem, jump?: Boo
         </section>
       ) : (
         <>
-          <section className="shelf-grid">
+          <section
+            className="shelf-grid"
+            data-shelf-columns={shelfColumnsMode != null ? String(shelfColumnsMode) : 'auto'}
+            style={typeof shelfColumnsMode === 'number' ? { gridTemplateColumns: `repeat(${shelfColumnsMode}, minmax(0, 1fr))` } : undefined}
+          >
             {pagedItems.map(item => {
             const badge = cacheBadge(item)
             const isCaching = item.cacheState === 'caching'
@@ -3860,7 +3864,7 @@ function App() {
         ) : page === 'explore' ? (
           <ExplorePage onOpen={(book, index) => openReader(book, index, 'explore')} />
         ) : page === 'shelf' ? (
-          <ShelfPage theme={settings.theme} onOpen={(item, jump) => void openShelfItem(item, jump)} />
+          <ShelfPage theme={settings.theme} shelfColumnsMode={settings.shelfColumnsMode} onOpen={(item, jump) => void openShelfItem(item, jump)} />
         ) : page === 'bookmarks' ? (
           <BookmarksPage onOpenBookmark={target => void openBookmarkTarget(target)} />
         ) : (

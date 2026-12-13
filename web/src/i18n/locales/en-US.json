@@ -87,7 +87,15 @@
     "webdavTitle": "WebDAV Files",
     "openMenu": "Open Menu",
     "closeMenu": "Close Menu",
-    "bookmarks": "Bookmarks"
+    "bookmarks": "Bookmarks",
+    "shelfLayout": "Bookshelf Layout",
+    "shelfColumnsAuto": "Auto",
+    "shelfColumns6": "6 cols",
+    "shelfColumns8": "8 cols",
+    "shelfColumns9": "9 cols",
+    "shelfColumns10": "10 cols",
+    "shelfColumns12": "12 cols",
+    "shelfColumnsHint": "Auto fits 9–10 columns by width; fixed counts shrink on narrow screens"
   },
   "login": {
     "brand": "Reader Server",

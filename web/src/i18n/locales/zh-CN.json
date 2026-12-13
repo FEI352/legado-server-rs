@@ -87,7 +87,15 @@
     "webdavTitle": "WebDAV 文件服务",
     "openMenu": "打开功能菜单",
     "closeMenu": "关闭功能菜单",
-    "bookmarks": "书签"
+    "bookmarks": "书签",
+    "shelfLayout": "书架布局",
+    "shelfColumnsAuto": "自动",
+    "shelfColumns6": "6 列",
+    "shelfColumns8": "8 列",
+    "shelfColumns9": "9 列",
+    "shelfColumns10": "10 列",
+    "shelfColumns12": "12 列",
+    "shelfColumnsHint": "自动按屏宽 9–10 列优先；固定列数在窄屏自动收窄"
   },
   "login": {
     "brand": "阅读服务器",
