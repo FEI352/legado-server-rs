@@ -69,6 +69,14 @@ pub struct SourceSummary {
     pub is_js_source: bool,
     #[serde(default)]
     pub has_login: bool,
+    #[serde(default)]
+    pub logged_in: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_updated_at: Option<i64>,
+    #[serde(default)]
+    pub cookie_count: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_expired: Option<bool>,
     pub updated_at: i64,
     pub version: i64,
 }
@@ -134,6 +142,14 @@ pub struct SourceLoginUiResponse {
     pub login_header: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_variable: Option<String>,
+    #[serde(default)]
+    pub logged_in: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_updated_at: Option<i64>,
+    #[serde(default)]
+    pub cookie_count: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_expired: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -183,6 +199,12 @@ pub struct SourceLoginCheckResult {
     pub logged_in: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(default)]
+    pub cookie_count: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_updated_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_expired: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

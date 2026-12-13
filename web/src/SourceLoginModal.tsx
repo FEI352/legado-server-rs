@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { api, SourceLoginUiItem, SourceLoginUiResponse } from './api'
+import { api, SourceLoginCheckResult, SourceLoginUiItem, SourceLoginUiResponse } from './api'
 import { SourceWebViewModal } from './SourceWebViewModal'
 import { useOnlineImport } from './onlineImport'
 import { isInlineBrowserTarget } from './sourceSettingsResult'
@@ -11,6 +11,15 @@ interface SourceLoginModalProps {
   sourceName: string
   onClose: () => void
   onToast: (message: string, type?: 'info' | 'success' | 'error') => void
+  onStatusChanged?: () => void
+}
+
+function formatLoginTime(ts?: number | null): string {
+  if (!ts) return ''
+  const date = new Date(ts)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
@@ -18,6 +27,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
   sourceName,
   onClose,
   onToast,
+  onStatusChanged,
 }) => {
   const { t } = useTranslation()
   const [loading, setLoading] = useState(true)
@@ -32,6 +42,8 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
   const [cookieInputText, setCookieInputText] = useState('')
   const [bookmarkletModalOpen, setBookmarkletModalOpen] = useState(false)
   const [showPasswords, setShowPasswords] = useState<Record<string, boolean>>({})
+  const [liveCheck, setLiveCheck] = useState<SourceLoginCheckResult | null>(null)
+  const [checkingLogin, setCheckingLogin] = useState(false)
   const [webViewOpen, setWebViewOpen] = useState(false)
   const [webViewStartUrl, setWebViewStartUrl] = useState<string | undefined>(undefined)
   /** 触发内置浏览器的登录动作，登录完成后需要带 Cookie 重跑一次 */
@@ -40,9 +52,13 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
   // 内置浏览器里点到的一键导入链接（书源 / 订阅源 / 替换规则 / 朗读引擎）统一交给它按类型导入
   const onlineImport = useOnlineImport({ onToast, onImported: () => { void loadLoginUi() } })
 
+  const onStatusChangedRef = useRef(onStatusChanged)
+  onStatusChangedRef.current = onStatusChanged
+
   const loadLoginUi = useCallback(async () => {
     try {
       setLoading(true)
+      setLiveCheck(null)
       const res = await api.getSourceLoginUi(sourceId)
       setUiResponse(res)
       setHeaderEditText(res.loginHeader || '')
@@ -54,6 +70,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
         }
       })
       setFormData(initialData)
+      onStatusChangedRef.current?.()
     } catch (err: any) {
       onToast(err.message || t('source.loadLoginUiFailed', '获取登录界面失败'), 'error')
     } finally {
@@ -240,6 +257,38 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
     }
   }
 
+  const handleCheckLogin = async () => {
+    try {
+      setCheckingLogin(true)
+      const res = await api.checkSourceLogin(sourceId)
+      setLiveCheck(res)
+      if (res.loggedIn) {
+        onToast(res.message || t('source.loginCheckOkToast', '登录态有效'), 'success')
+      } else if (uiResponse?.loggedIn || res.loginExpired) {
+        onToast(t('source.loginCheckExpiredToast', '登录态已过期，请重新登录'), 'error')
+      } else {
+        onToast(res.message || t('source.notLoggedInDetail', '尚未登录'), 'info')
+      }
+    } catch (err: any) {
+      onToast(err.message || t('source.checkLoginFailed', '检查登录状态失败'), 'error')
+    } finally {
+      setCheckingLogin(false)
+    }
+  }
+
+  const handleClearLoginState = async () => {
+    if (!confirm(t('source.confirmClearLoginState', '确定清除该书源保存的全部登录态（Cookie 与凭据）吗？'))) return
+    try {
+      await api.clearSourceLoginState(sourceId)
+      setFormData({})
+      setLiveCheck(null)
+      onToast(t('source.loginStateCleared', '登录态已清除'), 'success')
+      await loadLoginUi()
+    } catch (err: any) {
+      onToast(err.message || t('source.clearLoginStateFailed', '清除登录态失败'), 'error')
+    }
+  }
+
   const copyBookmarklet = async () => {
     await navigator.clipboard.writeText(bookmarkletCode)
     onToast(t('source.bookmarkletCopied', '一键抓取书签代码已复制到剪贴板'), 'success')
@@ -361,6 +410,32 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
     )
   }
 
+  const storedLoggedIn = !!uiResponse?.loggedIn
+  const bannerStatus: 'logged-in' | 'expired' | 'logged-out' = liveCheck
+    ? (liveCheck.loggedIn ? 'logged-in' : storedLoggedIn || liveCheck.loginExpired ? 'expired' : 'logged-out')
+    : storedLoggedIn
+      ? 'logged-in'
+      : 'logged-out'
+  const bannerParts: string[] = []
+  if (bannerStatus === 'logged-in') {
+    bannerParts.push(t('source.loginStatusBannerLoggedIn', '当前状态：已登录'))
+    if (liveCheck?.loggedIn) {
+      bannerParts.push(t('source.loginStatusBannerLiveOk', '实时检测通过'))
+    } else {
+      if (uiResponse?.cookieCount) bannerParts.push(t('source.loginCookieCountDetail', { count: uiResponse.cookieCount, defaultValue: `已保存 ${uiResponse.cookieCount} 条 Cookie` }))
+      const updated = formatLoginTime(uiResponse?.loginUpdatedAt)
+      if (updated) bannerParts.push(t('source.loginUpdatedAtDetail', { time: updated, defaultValue: `更新于 ${updated}` }))
+    }
+  } else if (bannerStatus === 'expired') {
+    bannerParts.push(t('source.loginStatusBannerExpired', '当前状态：登录已过期'))
+    if (liveCheck) bannerParts.push(t('source.loginStatusBannerLiveExpired', '已保存凭据未通过实时检测，请重新登录'))
+    const updated = formatLoginTime(uiResponse?.loginUpdatedAt)
+    if (updated) bannerParts.push(t('source.loginUpdatedAtDetail', { time: updated, defaultValue: `更新于 ${updated}` }))
+  } else {
+    bannerParts.push(t('source.loginStatusBannerNotLoggedIn', '当前状态：未登录'))
+  }
+  const bannerText = bannerParts.join(' · ')
+
   return (
     // 内置浏览器打开时这层也要关掉毛玻璃：它是 iframe 的**外层**祖先，
     // 两层 blur 叠加会把 hover 动画压到 8 FPS（只去内层仅回到 23 FPS）。详见 styles.css。
@@ -462,6 +537,32 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
         </div>
 
         <div className="source-login-body">
+          {uiResponse && (
+            <div className={`source-login-status-banner is-${bannerStatus}`}>
+              <span className="source-login-dot" aria-hidden="true" />
+              <span className="source-login-status-text">{bannerText}</span>
+              <span className="source-login-banner-actions">
+                <button
+                  type="button"
+                  className="subtle-button"
+                  disabled={checkingLogin}
+                  aria-busy={checkingLogin}
+                  onClick={() => void handleCheckLogin()}
+                >
+                  {checkingLogin ? t('source.loginChecking', '检测中...') : t('source.checkLoginStatus', '检测登录态')}
+                </button>
+                {storedLoggedIn && (
+                  <button
+                    type="button"
+                    className="subtle-button danger-text"
+                    onClick={() => void handleClearLoginState()}
+                  >
+                    {t('source.clearLoginState', '清除登录态')}
+                  </button>
+                )}
+              </span>
+            </div>
+          )}
           {loading ? (
             <div className="login-ui-loading">{t('source.loadingLoginUi', '正在加载登录界面...')}</div>
           ) : !uiResponse?.loginUi || uiResponse.loginUi.length === 0 ? (

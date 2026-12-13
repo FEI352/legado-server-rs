@@ -224,8 +224,7 @@ impl Database {
             if let Some(q) = q {
                 let pat = format!("%{q}%");
                 let mut stmt = db.prepare(
-                    "select id, name, source_url, source_group, enabled, is_js, updated_at, version, has_login
-                     from source where name like ?1 or source_url like ?2 order by name collate nocase",
+                    "select s.id, s.name, s.source_url, s.source_group, s.enabled, s.is_js, s.updated_at, s.version, s.has_login, l.login_info, l.login_header, l.cookie_jar, l.updated_at from source s left join source_login_state l on l.source_id = s.id where s.name like ?1 or s.source_url like ?2 order by s.name collate nocase",
                 )?;
                 let rows = stmt.query_map(params![pat, pat], row_to_source_summary)?;
                 for r in rows {
@@ -233,8 +232,7 @@ impl Database {
                 }
             } else {
                 let mut stmt = db.prepare(
-                    "select id, name, source_url, source_group, enabled, is_js, updated_at, version, has_login
-                     from source order by name collate nocase",
+                    "select s.id, s.name, s.source_url, s.source_group, s.enabled, s.is_js, s.updated_at, s.version, s.has_login, l.login_info, l.login_header, l.cookie_jar, l.updated_at from source s left join source_login_state l on l.source_id = s.id order by s.name collate nocase",
                 )?;
                 let rows = stmt.query_map([], row_to_source_summary)?;
                 for r in rows {
@@ -876,6 +874,23 @@ impl Database {
         self.save_source_login_state_record(&st)
     }
 
+    /// Safe login-status summary for a source: (has_stored_credentials, last_saved_at_ms, cookie_count).
+    /// Never exposes cookie/header values; only presence + counts + timestamp.
+    pub fn get_source_login_status(&self, source_id: &str) -> (bool, Option<i64>, i32) {
+        match self.get_source_login_state(source_id) {
+            Ok(st) => summarize_login_state(&st),
+            Err(_) => (false, None, 0),
+        }
+    }
+
+    /// Drop the entire stored login state (cookies, login info/header, variables) for a source.
+    pub fn clear_source_login_state(&self, source_id: &str) -> DbResult<()> {
+        self.write(|db| {
+            db.execute("delete from source_login_state where source_id = ?1", params![source_id])?;
+            Ok(())
+        })
+    }
+
     pub fn save_source_login_header(&self, source_id: &str, header: Option<String>) -> DbResult<()> {
         let mut st = self.get_source_login_state(source_id)?;
         st.login_header = header.filter(|s| !s.trim().is_empty());
@@ -1221,6 +1236,30 @@ impl Database {
 }
 
 fn row_to_source_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<SourceSummary> {
+    let has_login: bool = r.get::<_, i64>(8)? != 0;
+    let (logged_in, login_updated_at, cookie_count) = if has_login {
+        let info_raw: Option<String> = r.get(9)?;
+        let header_raw: Option<String> = r.get(10)?;
+        let jar_raw: Option<String> = r.get(11)?;
+        let state_updated_at: Option<i64> = r.get(12)?;
+        let info: HashMap<String, String> = info_raw
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let jar: HashMap<String, String> = jar_raw
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        summarize_login_state(&SourceLoginStateRecord {
+            source_id: String::new(),
+            login_info: info,
+            login_header: header_raw,
+            source_variable: None,
+            source_kv: HashMap::new(),
+            cookie_jar: jar,
+            updated_at: state_updated_at.unwrap_or(0),
+        })
+    } else {
+        (false, None, 0)
+    };
     Ok(SourceSummary {
         id: r.get(0)?,
         name: r.get(1)?,
@@ -1228,9 +1267,15 @@ fn row_to_source_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<SourceSummar
         group: r.get(3)?,
         enabled: r.get::<_, i64>(4)? != 0,
         is_js_source: r.get::<_, i64>(5)? != 0,
+        has_login,
+        logged_in,
+        login_updated_at,
+        cookie_count,
+        // Stored cookies carry no per-cookie expiry metadata in this schema;
+        // expiry is only knowable via a live loginCheckJs run.
+        login_expired: None,
         updated_at: r.get(6)?,
         version: r.get(7)?,
-        has_login: r.get::<_, i64>(8)? != 0,
     })
 }
 
@@ -1290,6 +1335,32 @@ pub fn extract_cookie_pair(set_cookie: &str) -> Option<String> {
         return None;
     }
     Some(format!("{k}={}", v.trim()))
+}
+
+fn count_cookies_in_jar(jar: &HashMap<String, String>) -> i32 {
+    let mut total: i32 = 0;
+    for raw in jar.values() {
+        total += parse_cookie_kv(raw).len() as i32;
+    }
+    total
+}
+
+/// (logged_in, login_updated_at, cookie_count) derived from stored state presence only.
+fn summarize_login_state(st: &SourceLoginStateRecord) -> (bool, Option<i64>, i32) {
+    let has_info = st.login_info.values().any(|v| !v.trim().is_empty());
+    let has_header = st
+        .login_header
+        .as_deref()
+        .map(|h| !h.trim().is_empty())
+        .unwrap_or(false);
+    let cookie_count = count_cookies_in_jar(&st.cookie_jar);
+    let logged_in = cookie_count > 0 || has_info || has_header;
+    let updated_at = if logged_in && st.updated_at > 0 {
+        Some(st.updated_at)
+    } else {
+        None
+    };
+    (logged_in, updated_at, cookie_count)
 }
 
 pub fn parse_cookie_kv(raw: &str) -> Vec<(String, String)> {

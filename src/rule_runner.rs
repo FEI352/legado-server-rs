@@ -2412,13 +2412,12 @@ impl RuleRunner {
 
     pub fn check_login_status(&self, source_json: &str, source_key: &str) -> SourceLoginCheckResult {
         let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(source_json) else {
-            return SourceLoginCheckResult { logged_in: false, message: Some("书源 JSON 无效".into()) };
+            return SourceLoginCheckResult { logged_in: false, message: Some("书源 JSON 无效".into()), cookie_count: 0, login_updated_at: None, login_expired: None };
         };
         let check_js = obj.get("loginCheckJs").and_then(Value::as_str).map(str::trim).unwrap_or("");
         if check_js.is_empty() {
-            let st = self.db.get_source_login_state(source_key).unwrap_or_default();
-            let logged_in = !st.cookie_jar.is_empty() || !st.login_info.is_empty() || st.login_header.is_some();
-            return SourceLoginCheckResult { logged_in, message: None };
+            let (logged_in, login_updated_at, cookie_count) = self.db.get_source_login_status(source_key);
+            return SourceLoginCheckResult { logged_in, message: None, cookie_count, login_updated_at, login_expired: None };
         }
         let sb = self.sandbox();
         let mut ctx = self.build_exec_context(&obj, source_key, None);
@@ -2429,9 +2428,13 @@ impl RuleRunner {
         let t = res.trim();
         let ok = t.eq_ignore_ascii_case("true")
             || (!t.is_empty() && !t.eq_ignore_ascii_case("false") && t != "0" && !t.contains("未登录"));
+        let (stored_logged_in, login_updated_at, cookie_count) = self.db.get_source_login_status(source_key);
         SourceLoginCheckResult {
             logged_in: ok,
             message: if t.is_empty() { ctx.last_error } else { Some(t.to_string()) },
+            cookie_count,
+            login_updated_at,
+            login_expired: if !ok && stored_logged_in { Some(true) } else { None },
         }
     }
 

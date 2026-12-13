@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { api, BookDetails, Chapter, SearchResult, SearchStreamEvent, streamSearch } from './api'
 import { Icon } from './icons'
 import { cleanAuthor, cleanTitle } from './searchFilters'
+import { getT2SConverter } from './zhConvert'
 import { matchBestChapter, normalizeChapterTitle, remapChapterAfterSourceSwitch } from './sourceSwitchRemap'
 import { ButtonSpinner } from './ButtonSpinner'
 import { toast } from './Toast'
@@ -49,6 +50,18 @@ export type SourceSwitchModalProps = {
   knownAlternateSources?: SearchResult[]
   onSwitch: (chosen: { result: SearchResult; chapters: Chapter[]; targetChapterIndex: number }) => Promise<void>
   onClose: () => void
+}
+
+export function normalizeTitleForMatch(title: string): string {
+  try {
+    return getT2SConverter()(title.trim()).trim().toLowerCase()
+  } catch {
+    return title.trim().toLowerCase()
+  }
+}
+
+export function titlesMatchForSwitch(candidateName: string, bookName: string): boolean {
+  return normalizeTitleForMatch(candidateName) === normalizeTitleForMatch(bookName)
 }
 
 export function SourceSwitchModal({
@@ -177,12 +190,14 @@ export function SourceSwitchModal({
             const existingKeys = new Set(prev.map(c => `${c.result.sourceId}\u0000${c.result.bookUrl}`))
             const newCandidates: SourceCandidate[] = []
 
+            const normalizedBookName = normalizeTitleForMatch(bookName)
             for (const r of event.results) {
               const key = `${r.sourceId}\u0000${r.bookUrl}`
-              // Filter by book name similarity
+              // Filter by book name similarity; 跨繁简等价的书名同样收候选
+              // （如繁体「無職轉生…」与简体「无职转生…」）。
               if (
                 !existingKeys.has(key) &&
-                r.name.trim().toLowerCase() === bookName.trim().toLowerCase()
+                normalizeTitleForMatch(r.name) === normalizedBookName
               ) {
                 existingKeys.add(key)
                 const candidate: SourceCandidate = {

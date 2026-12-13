@@ -8,7 +8,7 @@ import {
 } from './offlineStorage'
 import i18n, { getCurrentLocale } from './i18n'
 
-export type SourceSummary = { id: string; name: string; url: string; group?: string; enabled: boolean; isJsSource: boolean; hasLogin: boolean; updatedAt: number; version: number }
+export type SourceSummary = { id: string; name: string; url: string; group?: string; enabled: boolean; isJsSource: boolean; hasLogin: boolean; loggedIn?: boolean; loginUpdatedAt?: number; cookieCount?: number; loginExpired?: boolean | null; updatedAt: number; version: number }
 export type SourceRecord = { id: string; json: string; version: number; updatedAt: number }
 export type SearchResult = { sourceId: string; name: string; author?: string; bookUrl: string; coverUrl?: string; intro?: string; bookKind?: string }
 /**
@@ -539,6 +539,10 @@ export type SourceLoginUiResponse = {
   loginInfo: Record<string, string>
   loginHeader?: string
   sourceVariable?: string
+  loggedIn?: boolean
+  loginUpdatedAt?: number
+  cookieCount?: number
+  loginExpired?: boolean | null
 }
 
 export type SourceLoginActionResult = {
@@ -556,6 +560,9 @@ export type SourceLoginActionResult = {
 export type SourceLoginCheckResult = {
   loggedIn: boolean
   message?: string
+  cookieCount?: number
+  loginUpdatedAt?: number
+  loginExpired?: boolean | null
 }
 
 export type SourceBrowserSession = {
@@ -752,6 +759,7 @@ export const api = {
   saveSourceCookie: (sourceId: string, cookie: string, url?: string) => request<{ ok: boolean; message?: string }>(`/api/sources/${encodeURIComponent(sourceId)}/login-cookie`, { method: 'POST', body: JSON.stringify({ cookie, url }) }),
   clearSourceLoginInfo: (sourceId: string) => request<{ ok: boolean }>(`/api/sources/${encodeURIComponent(sourceId)}/login-info`, { method: 'DELETE' }),
   clearSourceLoginHeader: (sourceId: string) => request<{ ok: boolean }>(`/api/sources/${encodeURIComponent(sourceId)}/login-header`, { method: 'DELETE' }),
+  clearSourceLoginState: (sourceId: string) => request<{ ok: boolean }>(`/api/sources/${encodeURIComponent(sourceId)}/login-state`, { method: 'DELETE' }),
   executeSourceLoginAction: (sourceId: string, action: string, loginData: Record<string, string>, isLongClick = false) => request<SourceLoginActionResult>(`/api/sources/${encodeURIComponent(sourceId)}/login-action`, { method: 'POST', body: JSON.stringify({ action, loginData, isLongClick }) }),
   checkSourceLogin: (sourceId: string) => request<SourceLoginCheckResult>(`/api/sources/${encodeURIComponent(sourceId)}/login-check`),
   createSourceBrowserSession: (sourceId: string, url?: string) => request<SourceBrowserSession>(`/api/sources/${encodeURIComponent(sourceId)}/browser/session`, { method: 'POST', body: JSON.stringify({ url }) }),

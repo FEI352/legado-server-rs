@@ -66,6 +66,7 @@ pub fn router() -> Router<AppState> {
         // Source login
         .route("/api/sources/{id}/login-ui", get(get_login_ui))
         .route("/api/sources/{id}/login-info", post(post_login_info).delete(delete_login_info))
+        .route("/api/sources/{id}/login-state", delete(delete_login_state))
         .route("/api/sources/{id}/login-header", post(post_login_header).delete(delete_login_header))
         .route("/api/sources/{id}/login-cookie", options(options_login_cookie).post(post_login_cookie))
         .route("/api/sources/{id}/login-action", post(post_login_action))
@@ -357,6 +358,7 @@ async fn get_login_ui(State(st): State<AppState>, headers: HeaderMap, Path(id): 
     let login_state = st.db.get_source_login_state(&rec.id).unwrap_or_default();
     let name = st.db.get_source_name(&rec.id).ok().flatten().unwrap_or_else(|| rec.id.clone());
     let has_login = !ui.is_empty() || login_url.is_some();
+    let (logged_in, login_updated_at, cookie_count) = st.db.get_source_login_status(&rec.id);
     Json(SourceLoginUiResponse {
         source_id: rec.id,
         source_name: name,
@@ -366,6 +368,10 @@ async fn get_login_ui(State(st): State<AppState>, headers: HeaderMap, Path(id): 
         login_info: login_state.login_info,
         login_header: login_state.login_header,
         source_variable: login_state.source_variable,
+        logged_in,
+        login_updated_at,
+        cookie_count,
+        login_expired: None,
     })
     .into_response()
 }
@@ -391,6 +397,16 @@ async fn post_login_info(
 async fn delete_login_info(State(st): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
     if let Err(r) = st.auth.require_session(&headers, true) { return r; }
     let _ = st.db.remove_source_login_info(&id);
+    st.runner.page_cache.invalidate_source(&id);
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn delete_login_state(State(st): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if let Err(r) = st.auth.require_session(&headers, true) { return r; }
+    let Ok(Some(_rec)) = st.db.get_source(&id) else {
+        return api_error_response(StatusCode::NOT_FOUND, "not_found", "书源不存在", &headers);
+    };
+    let _ = st.db.clear_source_login_state(&id);
     st.runner.page_cache.invalidate_source(&id);
     Json(json!({ "ok": true })).into_response()
 }

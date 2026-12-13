@@ -10,7 +10,7 @@ import { changeAppLanguage } from '../src/i18n'
 import type { Chapter } from '../src/api'
 import { MangaReaderScreen } from '../src/MangaReaderScreen'
 import { AudiobookPlayerScreen } from '../src/AudiobookPlayerScreen'
-import { SourceSwitchModal, matchBestChapter, notifySourceSwitchFallback, switchBookSource } from '../src/sourceSwitch'
+import { SourceSwitchModal, matchBestChapter, normalizeTitleForMatch, notifySourceSwitchFallback, switchBookSource, titlesMatchForSwitch } from '../src/sourceSwitch'
 import { matchBestChapter as matchViaShim } from '../src/SourceSwitchModal'
 import { normalizeChapterTitle, remapChapterAfterSourceSwitch } from '../src/sourceSwitchRemap'
 import { clearAudioManifests, getAudioManifest, putAudioManifest } from '../src/audioOffline'
@@ -107,7 +107,9 @@ test('换源弹窗 - 候选源来源与排序（当前源置顶 → 已收录候
   // 来源：① 当前源（合成条目）② knownAlternateSources ③ 全源流式搜索结果（书名精确相等才收）
   assert.ok(source.includes('isCurrent: true'), '当前源必须作为第一条候选出现')
   assert.ok(source.includes('knownAlternateSources'), '必须吃 knownAlternateSources（已收录候选）')
-  assert.ok(source.includes('r.name.trim().toLowerCase() === bookName.trim().toLowerCase()'), '流式结果必须按书名精确相等过滤')
+  assert.ok(source.includes('normalizeTitleForMatch(r.name) === normalizedBookName'), '流式结果必须按繁简归一化书名过滤')
+  assert.equal(titlesMatchForSwitch('无职转生：少女，魔物与冒险者', '無職轉生：少女，魔物與冒險者'), true, '繁体书名与简体等价书名必须同为候选')
+  assert.equal(normalizeTitleForMatch('無職轉生：少女，魔物與冒險者'), normalizeTitleForMatch('无职转生：少女，魔物与冒险者'))
   // 排序：三段优先级
   assert.ok(source.includes('if (a.isCurrent) return -1'), '当前源必须排在第一位')
   assert.ok(source.includes('if (a.isKnownAlternate && !b.isKnownAlternate) return -1'), '已收录候选排第二')

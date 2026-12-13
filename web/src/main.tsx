@@ -508,6 +508,50 @@ function BookDetailModal({
   )
 }
 
+
+function formatLoginTime(ts?: number | null): string {
+  if (!ts) return ''
+  const date = new Date(ts)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function loginStatusOf(source: SourceSummary): 'logged-in' | 'expired' | 'logged-out' {
+  if (source.loginExpired) return 'expired'
+  if (source.loggedIn) return 'logged-in'
+  return 'logged-out'
+}
+
+function SourceLoginStatusBadge({ source }: { source: SourceSummary }) {
+  const { t } = useTranslation()
+  if (!source.hasLogin) return null
+  const status = loginStatusOf(source)
+  const updated = formatLoginTime(source.loginUpdatedAt)
+  const detailParts: string[] = []
+  if (status === 'logged-in') {
+    detailParts.push(t('source.loggedInBadge', '已登录'))
+    if (source.cookieCount) detailParts.push(t('source.loginCookieCountDetail', { count: source.cookieCount, defaultValue: `已保存 ${source.cookieCount} 条 Cookie` }))
+    if (updated) detailParts.push(t('source.loginUpdatedAtDetail', { time: updated, defaultValue: `更新于 ${updated}` }))
+  } else if (status === 'expired') {
+    detailParts.push(t('source.loginExpiredDetail', '登录已过期，请重新登录'))
+    if (updated) detailParts.push(t('source.loginUpdatedAtDetail', { time: updated, defaultValue: `更新于 ${updated}` }))
+  } else {
+    detailParts.push(t('source.notLoggedInDetail', '尚未登录'))
+  }
+  const label = status === 'logged-in'
+    ? t('source.loggedInBadge', '已登录')
+    : status === 'expired'
+      ? t('source.loginExpiredBadge', '已过期')
+      : t('source.notLoggedInBadge', '未登录')
+  return (
+    <span className={`source-login-badge is-${status}`} title={detailParts.join(' · ')}>
+      <span className="source-login-dot" aria-hidden="true" />
+      {label}
+    </span>
+  )
+}
+
 function SourceEditor({
   selected,
   onSaved,
@@ -530,9 +574,20 @@ function SourceEditor({
           <span className="section-kicker">{t('source.sourceEditKicker', '书源编辑')}</span>
           <div className="source-editor-name-row">
             <h2>{selected.name}</h2>
-            {selected.hasLogin && <span className="source-login-badge" title={t('source.supportLoginAuth', '支持登录鉴权')}>{t('source.loginBadge', '登录')}</span>}
+            <SourceLoginStatusBadge source={selected} />
           </div>
           <small>{selected.url}</small>
+          {(selected.loggedIn || selected.loginExpired) && (
+            <small className="source-login-detail">
+              {selected.loginExpired
+                ? t('source.loginExpiredDetail', '登录已过期，请重新登录')
+                : [
+                    t('source.loggedInBadge', '已登录'),
+                    selected.cookieCount ? t('source.loginCookieCountDetail', { count: selected.cookieCount, defaultValue: `已保存 ${selected.cookieCount} 条 Cookie` }) : '',
+                    formatLoginTime(selected.loginUpdatedAt) ? t('source.loginUpdatedAtDetail', { time: formatLoginTime(selected.loginUpdatedAt), defaultValue: `更新于 ${formatLoginTime(selected.loginUpdatedAt)}` }) : '',
+                  ].filter(Boolean).join(' · ')}
+            </small>
+          )}
         </div>
         <div className="editor-actions">
           {selected.hasLogin && (
@@ -541,7 +596,7 @@ function SourceEditor({
               className="subtle-button source-login-entry-btn"
               onClick={() => onOpenLogin?.(selected)}
             >
-              {t('source.loginButton', '登录')}
+              {selected.loginExpired ? t('source.reloginButton', '重新登录') : selected.loggedIn ? t('source.loginManageButton', '登录管理') : t('source.loginButton', '登录')}
             </button>
           )}
           <button type="button" className="subtle-button" onClick={() => void validate()}>{t('source.validateButton', '校验')}</button>
@@ -873,7 +928,7 @@ function SourcesPage({ selected, onSelect, onSourcesChange }: { selected: Source
                     <div className="source-list-item-title">
                       <span>{source.name}</span>
                       {!source.enabled && <span className="source-disabled-badge">{t('common.disabled', '已停用')}</span>}
-                      {source.hasLogin && <span className="source-login-badge" title={t('source.supportLoginAuth', '支持登录鉴权')}>{t('source.loginBadge', '登录')}</span>}
+                      <SourceLoginStatusBadge source={source} />
                     </div>
                     <small>{source.group || (source.isJsSource ? t('source.jsSource', 'JS 书源') : t('source.normalSource', '书源'))}</small>
                   </div>
@@ -891,7 +946,7 @@ function SourcesPage({ selected, onSelect, onSourcesChange }: { selected: Source
                 <div className="source-list-item-title">
                   <span>{source.name}</span>
                   {!source.enabled && <span className="source-disabled-badge">{t('common.disabled', '已停用')}</span>}
-                  {source.hasLogin && <span className="source-login-badge" title={t('source.supportLoginAuth', '支持登录鉴权')}>{t('source.loginBadge', '登录')}</span>}
+                  <SourceLoginStatusBadge source={source} />
                 </div>
                 <small>{source.group || (source.isJsSource ? t('source.jsSource', 'JS 书源') : t('source.normalSource', '书源'))}</small>
               </button>
@@ -1014,6 +1069,7 @@ function SourcesPage({ selected, onSelect, onSourcesChange }: { selected: Source
           sourceId={loginModalSource.id}
           sourceName={loginModalSource.name}
           onClose={() => setLoginModalSource(null)}
+          onStatusChanged={() => void load()}
           onToast={(msg, type) => {
             if (type === 'error') toast.error(msg)
             else if (type === 'success') toast.success(msg)

@@ -714,7 +714,7 @@ mod tests {
         assert!(db.has_valid_csrf_token(&csrf).unwrap());
 
         // Source import preserves manual group on subsequent import when apply_groups=false
-        let raw = r#"{"bookSourceUrl":"https://demo.test","bookSourceName":"Demo","bookSourceGroup":"Orig","enabled":true}"#;
+        let raw = r#"{"bookSourceUrl":"https://demo.test","bookSourceName":"Demo","bookSourceGroup":"Orig","enabled":true,"loginUrl":"https://demo.test/login"}"#;
         let r1 = db.import_sources(&[raw.to_string()], true, true).unwrap();
         assert_eq!(r1.imported, 1);
         assert_eq!(db.list_source_groups().unwrap().len(), 1);
@@ -724,6 +724,27 @@ mod tests {
         assert_eq!(r2.updated, 1);
         let listed = db.list_sources(None).unwrap();
         assert_eq!(listed[0].group.as_deref(), Some("Custom"));
+
+        // Login-status summary: presence-only metadata, then full clear resets it.
+        assert!(listed[0].has_login);
+        assert!(!listed[0].logged_in);
+        assert_eq!(listed[0].cookie_count, 0);
+        assert_eq!(listed[0].login_updated_at, None);
+        db.set_source_cookie("https://demo.test", "https://demo.test/login", "session=abc; uid=42").unwrap();
+        db.save_source_login_info("https://demo.test", HashMap::from([("u".to_string(), "alice".to_string())])).unwrap();
+        let listed = db.list_sources(None).unwrap();
+        assert!(listed[0].logged_in);
+        assert_eq!(listed[0].cookie_count, 2);
+        assert!(listed[0].login_updated_at.unwrap() > 0);
+        assert_eq!(listed[0].login_expired, None);
+        let (stored_logged_in, _, stored_cookies) = db.get_source_login_status("https://demo.test");
+        assert!(stored_logged_in);
+        assert_eq!(stored_cookies, 2);
+        db.clear_source_login_state("https://demo.test").unwrap();
+        let listed = db.list_sources(None).unwrap();
+        assert!(!listed[0].logged_in);
+        assert_eq!(listed[0].cookie_count, 0);
+        assert_eq!(listed[0].login_updated_at, None);
 
         // Bookshelf, TOC, content, progress, bookmark handoff
         let item = db

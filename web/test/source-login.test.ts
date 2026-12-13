@@ -29,6 +29,10 @@ test('Source Login API Client - getSourceLoginUi, save, action, check, and delet
         loginInfo: { 用户名: 'admin' },
         loginHeader: '{"Token":"abc"}',
         sourceVariable: 'v123',
+        loggedIn: true,
+        loginUpdatedAt: 1797000000000,
+        cookieCount: 12,
+        loginExpired: false,
       }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }
 
@@ -63,6 +67,10 @@ test('Source Login API Client - getSourceLoginUi, save, action, check, and delet
     assert.equal(ui.sourceName, '测试源')
     assert.equal(ui.loginUi.length, 3)
     assert.equal(ui.loginInfo['用户名'], 'admin')
+    assert.equal(ui.loggedIn, true)
+    assert.equal(ui.cookieCount, 12)
+    assert.equal(ui.loginUpdatedAt, 1797000000000)
+    assert.equal(ui.loginExpired, false)
     assert.equal(capturedRequests[0].method, 'GET')
     assert.ok(capturedRequests[0].url.includes('/api/sources/https%3A%2F%2Ftest.com/login-ui'))
 
@@ -96,6 +104,12 @@ test('Source Login API Client - getSourceLoginUi, save, action, check, and delet
     const delInfo = await api.clearSourceLoginInfo('https://test.com')
     assert.equal(delInfo.ok, true)
     assert.equal(capturedRequests[5].method, 'DELETE')
+
+    // 7. clearSourceLoginState (full login-state wipe)
+    const delState = await api.clearSourceLoginState('https://test.com')
+    assert.equal(delState.ok, true)
+    assert.equal(capturedRequests[6].method, 'DELETE')
+    assert.ok(capturedRequests[6].url.includes('/api/sources/https%3A%2F%2Ftest.com/login-state'))
   } finally {
     globalThis.fetch = originalFetch
   }
