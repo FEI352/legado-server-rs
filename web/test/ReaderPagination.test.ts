@@ -437,6 +437,16 @@ test('ReaderPagination - Chapter Turn: every class the contract emits is actuall
   assert.ok(/\.reader-paginated-track\.is-turning\s*\{[^}]*transition:\s*none/.test(css), '缺少 .reader-paginated-track.is-turning 的过渡抑制')
 })
 
+test('ReaderPagination - MultiColumn: viewport draws no fixed center line that resists page translation', () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url))
+  const css = fs.readFileSync(path.resolve(testDir, '../src/styles.css'), 'utf-8')
+  assert.doesNotMatch(
+    css,
+    /\.reader-paginated-viewport(?:\.is-double-column)?::(?:after|before)\b/,
+    '固定中线挂在 viewport 上不会随 paginated-track 平移，翻页时正文会穿透它',
+  )
+})
+
 /**
  * 滚动模式的「三章连续滚动」：窗口平移判定与位置补偿。
  *

@@ -1741,18 +1741,10 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
 /* Paginated Mode Styles (Zero Squeeze) */
 .reader-paginated-wrap { position: relative; width: 100%; height: 100vh; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; padding-top: calc(56px + var(--safe-top)); }
 .reader-paginated-viewport { position: relative; flex: 1 1 auto; width: min(var(--reader-max-width, 860px), calc(100% - var(--reader-content-padding) * 2)); margin: 10px auto 10px; overflow: hidden; user-select: none; }
-.reader-paginated-viewport.is-double-column::after {
-  content: '';
-  position: absolute;
-  top: 10px;
-  bottom: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 1px;
-  background: linear-gradient(to bottom, transparent 0%, var(--line) 15%, var(--line) 85%, transparent 100%);
-  opacity: 0.65;
-  pointer-events: none;
-}
+/*
+ * 双栏分页不再绘制视口固定的中央竖线：它挂在 viewport 上不随 track 平移，
+ * 翻页时文字会从静止竖线底下穿过。列间距由 columnGap 保留，无需分隔线。
+ */
 .reader-paginated-track { height: 100%; transition: transform 0.28s cubic-bezier(0.25, 1, 0.5, 1); will-change: transform; }
 /* 跨章替换内容期间抑制轨道过渡：否则 pageIndex 由「本章最后一页」变 0 会动画倒退（弹回第一页） */
 .reader-paginated-track.is-turning { transition: none; }
