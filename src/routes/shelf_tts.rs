@@ -253,7 +253,22 @@ async fn enqueue_book_cache(State(st): State<AppState>, headers: HeaderMap, Json
             (StatusCode::ACCEPTED, Json(json!({ "status": if n > 0 { "queued" } else { "nothing_to_prefetch" } }))).into_response()
         }
         _ => {
-            st.book_cache.enqueue(CachedBookRequest { source_id: book.source_id, book_url: book.book_url, toc_url: book.toc_url, start_index: req.start_index, end_index: req.end_index, count: req.count });
+            // 手动缓存入口未指定范围（全本缓存 / 书架卡片“缓存全本”）必须覆盖整本，
+            // 不能落进 run_book_cache 的自动预取默认 30/5 章上限。
+            let end_index = req.end_index;
+            let count = match (req.count, end_index) {
+                (Some(c), _) => Some(c),
+                (None, None) => Some(ahead),
+                (None, Some(_)) => None,
+            };
+            st.book_cache.enqueue(CachedBookRequest {
+                source_id: book.source_id,
+                book_url: book.book_url,
+                toc_url: book.toc_url,
+                start_index: req.start_index,
+                end_index,
+                count,
+            });
             (StatusCode::ACCEPTED, Json(json!({ "status": "queued" }))).into_response()
         }
     }

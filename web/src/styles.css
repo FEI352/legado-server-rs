@@ -2209,6 +2209,16 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
 }
+.drawer-cache-error {
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--danger);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--danger) 6%, transparent);
+}
 .drawer-cache-progress {
   display: grid;
   gap: 6px;

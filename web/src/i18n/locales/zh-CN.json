@@ -619,6 +619,7 @@
     "previewTocMore": "共 {{count}} 章，进入阅读器查看完整目录",
     "cacheCompleteToast": "《{{name}}》离线缓存完成（共 {{count}} 章）",
     "cacheInterruptedToast": "《{{name}}》缓存中断：{{error}}",
+    "cacheFailedBanner": "缓存未完成：{{error}}",
     "someChaptersFailed": "部分章节未下载",
     "chapterFinishedSleep": "已读完本章，睡眠定时已触发",
     "paragraphFinishedSleep": "当前段落已读完，睡眠定时已触发",

@@ -1686,6 +1686,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
       count = 100
     } else if (mode === 'all') {
       s = 0
+      e = Math.max(0, currentBook.chapters.length - 1)
       count = undefined
     } else if (mode === 'custom') {
       s = Math.max(0, (start ?? 1) - 1)
@@ -2782,6 +2783,13 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
             </div>
           ) : (
             <div className="drawer-cache-idle">
+              {cacheStatus.state === 'failed' && (
+                <div className="drawer-cache-error" role="alert">
+                  {t('reader.cacheFailedBanner', '缓存未完成：{{error}}', {
+                    error: cacheStatus.error || t('reader.someChaptersFailed', '部分章节未下载'),
+                  })}
+                </div>
+              )}
               <div className="cache-range-btn-grid">
                     <button
                       type="button"

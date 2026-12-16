@@ -271,18 +271,27 @@ impl Database {
         })
     }
 
-    pub fn begin_book_cache(&self, source_id: &str, book_url: &str, total: i32) -> DbResult<()> {
+    pub fn begin_book_cache(
+        &self,
+        source_id: &str,
+        book_url: &str,
+        total: i32,
+        range_start: Option<i32>,
+        range_end: Option<i32>,
+    ) -> DbResult<()> {
         let now = now_ms();
         self.write(|db| {
             db.execute(
-                "insert into book_cache_status(source_id, book_url, total_chapters, cached_chapters, state, last_error, updated_at)
-                 values(?1, ?2, ?3, 0, 'caching', null, ?4)
+                "insert into book_cache_status(source_id, book_url, total_chapters, cached_chapters, state, last_error, updated_at, range_start, range_end)
+                 values(?1, ?2, ?3, 0, 'caching', null, ?4, ?5, ?6)
                  on conflict(source_id, book_url) do update set
                    total_chapters = case when excluded.total_chapters > 0 then excluded.total_chapters else book_cache_status.total_chapters end,
                    state = 'caching',
                    last_error = null,
+                   range_start = excluded.range_start,
+                   range_end = excluded.range_end,
                    updated_at = excluded.updated_at",
-                params![source_id, book_url, total, now],
+                params![source_id, book_url, total, now, range_start, range_end],
             )?;
             Ok(())
         })
@@ -299,25 +308,50 @@ impl Database {
         })
     }
 
-    pub fn finish_book_cache(&self, source_id: &str, book_url: &str, error: Option<&str>) -> DbResult<()> {
+    pub fn finish_book_cache(
+        &self,
+        source_id: &str,
+        book_url: &str,
+        total: Option<i32>,
+        error: Option<&str>,
+    ) -> DbResult<()> {
         let now = now_ms();
         let state = if error.is_some() { "failed" } else { "ready" };
         let trunc_err: Option<String> = error.map(|e| e.chars().take(500).collect());
         self.write(|db| {
-            let count: i32 = db.query_row(
-                "select count(*) from book_content_cache where source_id = ?1 and book_url = ?2",
+            let toc_count: i32 = db.query_row(
+                "select count(*) from book_chapter_index where source_id = ?1 and book_url = ?2",
                 params![source_id, book_url],
                 |r| r.get(0),
             )?;
+            let count: i32 = if toc_count > 0 {
+                db.query_row(
+                    "select count(*) from book_content_cache cc
+                     where cc.source_id = ?1 and cc.book_url = ?2
+                       and exists (select 1 from book_chapter_index ci
+                                   where ci.source_id = cc.source_id and ci.book_url = cc.book_url
+                                     and ci.chapter_url = cc.chapter_url)",
+                    params![source_id, book_url],
+                    |r| r.get(0),
+                )?
+            } else {
+                db.query_row(
+                    "select count(*) from book_content_cache where source_id = ?1 and book_url = ?2",
+                    params![source_id, book_url],
+                    |r| r.get(0),
+                )?
+            };
+            let insert_total = total.unwrap_or(count);
             db.execute(
                 "insert into book_cache_status(source_id, book_url, total_chapters, cached_chapters, state, last_error, updated_at)
-                 values(?1, ?2, ?3, ?3, ?4, ?5, ?6)
+                 values(?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  on conflict(source_id, book_url) do update set
-                   cached_chapters = ?3,
-                   state = ?4,
-                   last_error = ?5,
-                   updated_at = ?6",
-                params![source_id, book_url, count, state, trunc_err, now],
+                   total_chapters = coalesce(?8, book_cache_status.total_chapters),
+                   cached_chapters = ?4,
+                   state = ?5,
+                   last_error = ?6,
+                   updated_at = ?7",
+                params![source_id, book_url, insert_total, count, state, trunc_err, now, total],
             )?;
             Ok(())
         })
@@ -326,7 +360,7 @@ impl Database {
     pub fn cache_requests(&self) -> DbResult<Vec<CachedBookRequest>> {
         self.read(|db| {
             let mut stmt = db.prepare(
-                "select s.source_id, s.book_url, s.toc_url
+                "select s.source_id, s.book_url, s.toc_url, c.range_start, c.range_end
                  from book_shelf s
                  join book_cache_status c on c.source_id = s.source_id and c.book_url = s.book_url
                  where coalesce(s.book_kind, 'novel') = 'novel'
@@ -337,12 +371,14 @@ impl Database {
                  order by s.last_read_at desc",
             )?;
             let rows = stmt.query_map([], |r| {
+                let range_start: Option<i32> = r.get(3)?;
+                let range_end: Option<i32> = r.get(4)?;
                 Ok(CachedBookRequest {
                     source_id: r.get(0)?,
                     book_url: r.get(1)?,
                     toc_url: r.get(2)?,
-                    start_index: None,
-                    end_index: None,
+                    start_index: range_start,
+                    end_index: range_end.and_then(|e| if e > 0 { Some(e - 1) } else { None }),
                     count: None,
                 })
             })?;
@@ -377,6 +413,28 @@ impl Database {
                     end_index: None,
                     count: None,
                 })
+            })?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r?);
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn short_cached_chapter_contents(
+        &self,
+        source_id: &str,
+        book_url: &str,
+    ) -> DbResult<Vec<(String, String)>> {
+        self.read(|db| {
+            let mut stmt = db.prepare(
+                "select chapter_url, content from book_content_cache
+                 where source_id = ?1 and book_url = ?2
+                   and length(cast(content as blob)) < 600",
+            )?;
+            let rows = stmt.query_map(params![source_id, book_url], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
             })?;
             let mut out = Vec::new();
             for r in rows {

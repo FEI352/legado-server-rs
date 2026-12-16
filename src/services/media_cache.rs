@@ -818,6 +818,36 @@ pub async fn resolve_book_chapters(
 
 // ==================== Novel BookCacheService ====================
 
+fn effective_cache_span(req: &CachedBookRequest) -> (usize, usize) {
+    let start = req.start_index.unwrap_or(0).max(0) as usize;
+    let end = if let Some(ei) = req.end_index {
+        ((ei + 1).max(0) as usize).max(start)
+    } else if let Some(cnt) = req.count {
+        start.saturating_add(cnt.max(0) as usize)
+    } else {
+        start.saturating_add(30)
+    };
+    (start, end)
+}
+
+fn merge_cache_requests(existing: &CachedBookRequest, incoming: CachedBookRequest) -> CachedBookRequest {
+    let (s1, e1) = effective_cache_span(existing);
+    let (s2, e2) = effective_cache_span(&incoming);
+    let merged_toc = if incoming.toc_url.trim().is_empty() {
+        existing.toc_url.clone()
+    } else {
+        incoming.toc_url
+    };
+    CachedBookRequest {
+        source_id: incoming.source_id,
+        book_url: incoming.book_url,
+        toc_url: merged_toc,
+        start_index: Some(s1.min(s2) as i32),
+        end_index: Some(e1.max(e2).saturating_sub(1) as i32),
+        count: None,
+    }
+}
+
 #[derive(Clone)]
 pub struct BookCacheService {
     pub db: Database,
@@ -825,6 +855,7 @@ pub struct BookCacheService {
     pub image_cache: ImageCacheService,
     global_sem: Arc<Semaphore>,
     jobs: Arc<DashMap<String, tokio::task::AbortHandle>>,
+    pending: Arc<DashMap<String, CachedBookRequest>>,
 }
 
 impl BookCacheService {
@@ -835,6 +866,7 @@ impl BookCacheService {
             image_cache,
             global_sem: Arc::new(Semaphore::new(8)),
             jobs: Arc::new(DashMap::new()),
+            pending: Arc::new(DashMap::new()),
         }
     }
 
@@ -860,13 +892,29 @@ impl BookCacheService {
         }
         let key = format!("{}\0{}", req.source_id, req.book_url);
         if self.jobs.contains_key(&key) {
-            return false;
+            let merged = match self.pending.get(&key) {
+                Some(prev) => merge_cache_requests(prev.value(), req),
+                None => req,
+            };
+            self.pending.insert(key, merged);
+            return true;
         }
         let this = self.clone();
         let k_clone = key.clone();
+        let initial = req;
         let handle = tokio::spawn(IS_BACKGROUND_FETCH.scope(true, async move {
-            this.run_book_cache(req).await;
-            this.jobs.remove(&k_clone);
+            let current = initial;
+            loop {
+                this.run_book_cache(current.clone()).await;
+                this.jobs.remove(&k_clone);
+                let Some((_, next)) = this.pending.remove(&k_clone) else {
+                    break;
+                };
+                if !this.enqueue(next) {
+                    break;
+                }
+                break;
+            }
         }));
         self.jobs.insert(key, handle.abort_handle());
         true
@@ -874,9 +922,10 @@ impl BookCacheService {
 
     pub fn cancel(&self, source_id: &str, book_url: &str) {
         let key = format!("{source_id}\0{book_url}");
+        self.pending.remove(&key);
         if let Some((_, h)) = self.jobs.remove(&key) {
             h.abort();
-            let _ = self.db.finish_book_cache(source_id, book_url, Some("已取消缓存"));
+            let _ = self.db.finish_book_cache(source_id, book_url, None, Some("已取消缓存"));
         }
     }
 
@@ -884,24 +933,25 @@ impl BookCacheService {
         let src = match self.db.get_source(&req.source_id).ok().flatten() {
             Some(s) => s,
             None => {
-                let _ = self.db.finish_book_cache(&req.source_id, &req.book_url, Some("书源不存在"));
+                let _ = self.db.finish_book_cache(&req.source_id, &req.book_url, None, Some("书源不存在"));
                 return;
             }
         };
         let chapters = match resolve_book_chapters(&self.db, &self.runner, &req.source_id, &req.book_url, Some(&req.toc_url)).await {
             Ok(c) if !c.is_empty() => c,
             Ok(_) => {
-                let _ = self.db.finish_book_cache(&req.source_id, &req.book_url, Some("目录为空"));
+                let _ = self.db.finish_book_cache(&req.source_id, &req.book_url, None, Some("目录为空"));
                 return;
             }
             Err(e) => {
-                let _ = self.db.finish_book_cache(&req.source_id, &req.book_url, Some(&e));
+                let _ = self.db.finish_book_cache(&req.source_id, &req.book_url, None, Some(&e));
                 return;
             }
         };
+        let total_chapters = chapters.len() as i32;
         let start = req.start_index.unwrap_or(0).max(0) as usize;
-        // 自动缓存（上架/调度器/重启续跑，count=None）默认只预取 30 章，WAF 源只预取 5 章；
-        // 用户手动“全本缓存”走前端显式 count=全章数，不受此上限影响。
+        // 自动缓存（上架/调度器，count=None 且 end_index=None）默认只预取 30 章，WAF 源只预取 5 章；
+        // 用户手动“全本缓存”由接口层归一化为显式范围，不受此上限影响。
         let effective_count = req.count.or_else(|| {
             if req.end_index.is_some() {
                 None
@@ -923,20 +973,36 @@ impl BookCacheService {
         } else {
             chapters.len()
         };
-        let already = self.db.cached_chapter_urls(&req.source_id, &req.book_url).unwrap_or_default();
+        let mut already = self.db.cached_chapter_urls(&req.source_id, &req.book_url).unwrap_or_default();
+        // 旧缓存里的试读/登录墙残留不能算“已缓存”，否则会永久跳过、圆点与可读正文不一致。
+        for (url, content) in self.db.short_cached_chapter_contents(&req.source_id, &req.book_url).unwrap_or_default() {
+            if crate::content_processor::is_locked_preview_content(&content) {
+                let _ = self.db.delete_book_content_cache_entry(&req.source_id, &req.book_url, &url);
+                already.remove(&url);
+            }
+        }
         let todo: Vec<Chapter> = chapters
-            .into_iter()
+            .iter()
             .skip(start)
             .take(end_exc.saturating_sub(start))
             .filter(|c| !already.contains(&c.url))
+            .cloned()
             .collect();
-        let planned_total = (already.len() + todo.len()) as i32;
-        let _ = self.db.begin_book_cache(&req.source_id, &req.book_url, planned_total);
+        let _ = self.db.begin_book_cache(
+            &req.source_id,
+            &req.book_url,
+            total_chapters,
+            Some(start as i32),
+            Some(end_exc as i32),
+        );
 
         let book_name = self.db.cache_book_name(&req.source_id, &req.book_url);
         let book_ctx = BookContext::from_db(&self.db, &req.source_id, &req.book_url);
         let media_hdrs = self.runner.media_headers(&src.json, &src.id);
-        let mut cached_now = already.len() as i32;
+        let cached_now = already
+            .iter()
+            .filter(|u| chapters.iter().any(|c| c.url == **u))
+            .count() as i32;
         let mut failures = 0i32;
         let mut first_error: Option<String> = None;
         let mut last_progress_write = now_ms();
@@ -1013,16 +1079,31 @@ impl BookCacheService {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
 
-        if failures > 0 {
-            let reason = first_error.unwrap_or_else(|| "未知错误".into());
-            let _ = self.db.finish_book_cache(
-                &req.source_id,
-                &req.book_url,
-                Some(&format!("{failures} 章未缓存（首条原因：{reason}）")),
-            );
-        } else {
-            let _ = self.db.finish_book_cache(&req.source_id, &req.book_url, None);
+        let cached_after = self.db.cached_chapter_urls(&req.source_id, &req.book_url).unwrap_or_default();
+        let mut missing_in_scope = 0usize;
+        let mut first_missing_title: Option<String> = None;
+        for ch in chapters.iter().skip(start).take(end_exc.saturating_sub(start)) {
+            if !cached_after.contains(&ch.url) {
+                missing_in_scope += 1;
+                if first_missing_title.is_none() {
+                    first_missing_title = Some(ch.title.clone());
+                }
+            }
         }
+        let error_message = if failures > 0 {
+            let reason = first_error.unwrap_or_else(|| "未知错误".into());
+            Some(format!("{failures} 章未缓存（首条原因：{reason}）"))
+        } else if missing_in_scope > 0 {
+            Some(format!(
+                "{missing_in_scope} 章未落库（首章：{}）",
+                first_missing_title.unwrap_or_default()
+            ))
+        } else {
+            None
+        };
+        let _ = self
+            .db
+            .finish_book_cache(&req.source_id, &req.book_url, Some(total_chapters), error_message.as_deref());
     }
 }
 

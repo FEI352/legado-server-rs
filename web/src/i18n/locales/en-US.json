@@ -619,6 +619,7 @@
     "previewTocMore": "{{count}} chapters total; open reader to view full contents",
     "cacheCompleteToast": "Cached \"{{name}}\" ({{count}} chapters)",
     "cacheInterruptedToast": "Caching interrupted for \"{{name}}\": {{error}}",
+    "cacheFailedBanner": "Caching incomplete: {{error}}",
     "someChaptersFailed": "Some chapters failed to download",
     "chapterFinishedSleep": "Chapter completed, sleep timer triggered",
     "paragraphFinishedSleep": "Paragraph completed, sleep timer triggered",

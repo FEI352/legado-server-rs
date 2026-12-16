@@ -619,6 +619,7 @@
     "previewTocMore": "全 {{count}} 章。リーダーを開いて完全な目次を確認",
     "cacheCompleteToast": "「{{name}}」のオフラインキャッシュが完了しました（全 {{count}} 章）",
     "cacheInterruptedToast": "「{{name}}」のキャッシュが中断されました: {{error}}",
+    "cacheFailedBanner": "キャッシュ未完了: {{error}}",
     "someChaptersFailed": "一部の章のダウンロードに失敗しました",
     "chapterFinishedSleep": "この章を読み終えました。スリープタイマーが作動しました",
     "paragraphFinishedSleep": "現在の段落を読み終えました。スリープタイマーが作動しました",

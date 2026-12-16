@@ -619,6 +619,7 @@
     "previewTocMore": "共 {{count}} 章，進入閱讀器查看完整目錄",
     "cacheCompleteToast": "《{{name}}》離線快取完成（共 {{count}} 章）",
     "cacheInterruptedToast": "《{{name}}》快取中斷：{{error}}",
+    "cacheFailedBanner": "快取未完成：{{error}}",
     "someChaptersFailed": "部分章節未下載",
     "chapterFinishedSleep": "已讀完本章，睡眠計時已觸發",
     "paragraphFinishedSleep": "當前段落已讀完，睡眠計時已觸發",

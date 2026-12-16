@@ -132,6 +132,7 @@ create table if not exists book_cache_status (
   source_id text not null, book_url text not null, total_chapters integer not null default 0,
   cached_chapters integer not null default 0, state text not null default 'idle',
   last_error text, updated_at integer not null,
+  range_start integer, range_end integer,
   primary key (source_id, book_url)
 );
 create table if not exists source_subscription (
@@ -535,6 +536,10 @@ fn migrate_columns(db: &Connection) -> DbResult<()> {
     let bcc = table_columns(db, "book_content_cache")?;
     ensure_col(db, "book_content_cache", &bcc, "raw_title", "text")?;
     ensure_col(db, "book_content_cache", &bcc, "raw_content", "text")?;
+
+    let bcs = table_columns(db, "book_cache_status")?;
+    ensure_col(db, "book_cache_status", &bcs, "range_start", "integer")?;
+    ensure_col(db, "book_cache_status", &bcs, "range_end", "integer")?;
 
     let mic = table_columns(db, "manga_image_cache")?;
     ensure_col(db, "manga_image_cache", &mic, "chapter_index", "integer not null default 0")?;
