@@ -359,6 +359,7 @@ async fn get_login_ui(State(st): State<AppState>, headers: HeaderMap, Path(id): 
     let name = st.db.get_source_name(&rec.id).ok().flatten().unwrap_or_else(|| rec.id.clone());
     let has_login = !ui.is_empty() || login_url.is_some();
     let (logged_in, login_updated_at, cookie_count) = st.db.get_source_login_status(&rec.id);
+    let login_expired = if login_state.login_expired { Some(true) } else { None };
     Json(SourceLoginUiResponse {
         source_id: rec.id,
         source_name: name,
@@ -371,7 +372,7 @@ async fn get_login_ui(State(st): State<AppState>, headers: HeaderMap, Path(id): 
         logged_in,
         login_updated_at,
         cookie_count,
-        login_expired: None,
+        login_expired,
     })
     .into_response()
 }
@@ -447,6 +448,9 @@ async fn post_login_cookie(
 ) -> Response {
     let target_url = req.url.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(&id);
     let count = st.db.set_source_cookie(&id, target_url, &req.cookie).unwrap_or(0) as i32;
+    if count > 0 {
+        let _ = st.db.clear_source_login_expired(&id);
+    }
     st.runner.page_cache.invalidate_source(&id);
     let mut resp = Json(SourceLoginCookieResponse {
         ok: true,
@@ -724,6 +728,9 @@ async fn browser_js_cookie(
     }
     let target_url = req.url.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(&id);
     let count = st.db.set_source_cookie(&id, target_url, &req.cookie).unwrap_or(0) as i32;
+    if count > 0 {
+        let _ = st.db.clear_source_login_expired(&id);
+    }
     st.runner.page_cache.invalidate_source(&id);
     let mut resp = Json(json!({ "ok": true, "count": count })).into_response();
     resp.headers_mut().insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));

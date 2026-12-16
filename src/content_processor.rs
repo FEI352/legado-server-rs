@@ -4,6 +4,32 @@ use regex::{Regex, RegexBuilder};
 
 static SCOPE_SPLIT_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[\r\n,;+]+").unwrap());
 
+/// Marker prepended to rule-runner errors caused by a login wall / trial-preview
+/// response, so routes can distinguish them from ordinary scraping failures.
+pub const LOCKED_PREVIEW_ERR_PREFIX: &str = "locked_preview:";
+
+/// Detect chapter bodies that are only a trial/login-gated excerpt rather than
+/// the full chapter. Such bodies must never be served from or written to the
+/// persistent chapter cache.
+pub fn is_locked_preview_content(content: &str) -> bool {
+    let trimmed = content.trim();
+    if trimmed.is_empty() || trimmed.chars().count() >= 600 {
+        return false;
+    }
+    const MARKERS: &[&str] = &[
+        "扫码下载起点读书APP",
+        "扫码下载手机APP",
+        "下载起点读书APP",
+        "不再显示订阅提醒，自动订阅下一章",
+        "新设备和新账号立享免费读",
+        "试读结束",
+        "登录后阅读完整",
+        "登录后阅读全文",
+        "请登录后阅读",
+    ];
+    MARKERS.iter().any(|m| trimmed.contains(m))
+}
+
 pub fn matches_scope(
     rule: &ReplaceRule,
     book_name: Option<&str>,
@@ -218,5 +244,18 @@ mod tests {
         );
         assert_eq!(cleaned, "hello (42) world");
         assert_eq!(names, vec!["r1"]);
+    }
+
+    #[test]
+    fn detects_qidian_locked_preview_but_not_real_chapters() {
+        let preview = "砰！砰！\n\n链刃在身边劈开一条豁口。\n\n不再显示订阅提醒，自动订阅下一章\n\n扫码下载手机APP\n\n扫码下载起点读书APP\n\n新设备和新账号立享免费读";
+        assert!(is_locked_preview_content(preview));
+        assert!(is_locked_preview_content("请登录后阅读全文，登录后阅读完整内容"));
+
+        let short_normal = "第一章 绯红\n\n这是一段正常的短章节正文，没有任何锁定或下载提示。";
+        assert!(!is_locked_preview_content(short_normal));
+
+        let long_chapter = format!("{}扫码下载起点读书APP", "长".repeat(700));
+        assert!(!is_locked_preview_content(&long_chapter));
     }
 }

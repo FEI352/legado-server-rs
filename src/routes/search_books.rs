@@ -368,8 +368,13 @@ async fn book_content(State(st): State<AppState>, headers: HeaderMap, Json(req):
     let book_url = req.book_url.as_deref().unwrap_or("");
     if !book_url.is_empty() {
         if let Ok(Some(cached)) = st.db.cached_content(&req.source_id, book_url, &req.chapter_url) {
-            let _ = st.image_cache.register_chapter_illustrations(&req.source_id, book_url, &req.chapter_url, 0, &cached.content);
-            return Json(cached).into_response();
+            if crate::content_processor::is_locked_preview_content(&cached.content) {
+                let _ = st.db.delete_book_content_cache_entry(&req.source_id, book_url, &req.chapter_url);
+                let _ = st.db.set_source_login_expired(&req.source_id, true);
+            } else {
+                let _ = st.image_cache.register_chapter_illustrations(&req.source_id, book_url, &req.chapter_url, 0, &cached.content);
+                return Json(cached).into_response();
+            }
         }
     } else if req.source_id == LOC_BOOK_SOURCE_ID {
         if let Some(local_book_url) = req.chapter_url.rsplit_once('/').map(|(b, _)| b) {
@@ -386,13 +391,27 @@ async fn book_content(State(st): State<AppState>, headers: HeaderMap, Json(req):
     let bctx = if !book_url.is_empty() { Some(BookContext::from_db(&st.db, &req.source_id, book_url)) } else { None };
     match st.runner.content(&src.json, &req.chapter_url, book_name.as_deref(), bctx).await {
         Ok(content) => {
+            if crate::content_processor::is_locked_preview_content(&content.content) {
+                let _ = st.db.set_source_login_expired(&req.source_id, true);
+                return api_error_raw(
+                    StatusCode::BAD_GATEWAY,
+                    "source_login_expired",
+                    "该章节仅返回试读/登录墙内容（登录态可能已失效或未订阅），请重新登录书源后重试".to_string(),
+                );
+            }
             if !book_url.is_empty() {
                 let _ = st.db.cache_book_content(&req.source_id, book_url, &req.chapter_url, &content);
                 let _ = st.image_cache.register_chapter_illustrations(&req.source_id, book_url, &req.chapter_url, 0, &content.content);
             }
             Json(content).into_response()
         }
-        Err(e) => api_error_raw(StatusCode::BAD_GATEWAY, "source_execution_failed", e.0),
+        Err(e) => {
+            if let Some(msg) = e.0.strip_prefix(crate::content_processor::LOCKED_PREVIEW_ERR_PREFIX) {
+                let _ = st.db.set_source_login_expired(&req.source_id, true);
+                return api_error_raw(StatusCode::BAD_GATEWAY, "source_login_expired", msg.to_string());
+            }
+            api_error_raw(StatusCode::BAD_GATEWAY, "source_execution_failed", e.0)
+        }
     }
 }
 

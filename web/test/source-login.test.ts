@@ -114,3 +114,48 @@ test('Source Login API Client - getSourceLoginUi, save, action, check, and delet
     globalThis.fetch = originalFetch
   }
 })
+
+test('Source Login expired state persists through sources, login-ui and login-check APIs', async () => {
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const url = input.toString()
+    if (url.includes('/api/sources?')) {
+      return new Response(JSON.stringify([
+        { id: 'https://www.qidian.com', name: '起点中文', url: 'https://www.qidian.com', enabled: true, isJsSource: false, hasLogin: true, loggedIn: true, cookieCount: 59, loginExpired: true, updatedAt: 1, version: 1 },
+      ]), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+    if (url.includes('/login-ui')) {
+      return new Response(JSON.stringify({
+        sourceId: 'https://www.qidian.com',
+        sourceName: '起点中文',
+        hasLogin: true,
+        loginUi: [],
+        loginInfo: {},
+        loggedIn: true,
+        cookieCount: 59,
+        loginExpired: true,
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+    if (url.includes('/login-check')) {
+      return new Response(JSON.stringify({
+        loggedIn: false,
+        message: '未登录',
+        cookieCount: 59,
+        loginExpired: true,
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }
+  try {
+    const list = await api.sources('qidian')
+    assert.equal(list[0].loginExpired, true)
+    assert.equal(list[0].loggedIn, true)
+    const ui = await api.getSourceLoginUi('https://www.qidian.com')
+    assert.equal(ui.loginExpired, true)
+    const check = await api.checkSourceLogin('https://www.qidian.com')
+    assert.equal(check.loggedIn, false)
+    assert.equal(check.loginExpired, true)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})

@@ -233,6 +233,23 @@ impl Database {
         })
     }
 
+    pub fn delete_book_content_cache_entry(
+        &self,
+        source_id: &str,
+        book_url: &str,
+        chapter_url: &str,
+    ) -> DbResult<usize> {
+        if BookKind::is_local_ref(Some(source_id), Some(book_url)) {
+            return Ok(0);
+        }
+        self.write(|db| {
+            Ok(db.execute(
+                "delete from book_content_cache where source_id = ?1 and book_url = ?2 and chapter_url = ?3",
+                params![source_id, book_url, chapter_url],
+            )?)
+        })
+    }
+
     pub fn clear_book_cache_content(&self, source_id: &str, book_url: &str) -> DbResult<usize> {
         if BookKind::is_local_ref(Some(source_id), Some(book_url)) {
             return Ok(0);

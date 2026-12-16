@@ -963,6 +963,14 @@ impl BookCacheService {
             for (ch, res) in results {
                 match res {
                     Ok(content) => {
+                        if crate::content_processor::is_locked_preview_content(&content.content) {
+                            failures += 1;
+                            if first_error.is_none() {
+                                first_error = Some("该章节仅返回试读/登录墙内容，请重新登录书源".into());
+                            }
+                            let _ = self.db.set_source_login_expired(&req.source_id, true);
+                            continue;
+                        }
                         if content.content.len() > MAX_CHAPTER_BYTES {
                             failures += 1;
                             if first_error.is_none() {

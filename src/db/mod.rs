@@ -166,6 +166,8 @@ create table if not exists source_login_state (
   source_variable text,
   source_kv text,
   cookie_jar text,
+  login_expired integer not null default 0,
+  login_checked_at integer,
   updated_at integer not null
 );
 create table if not exists replace_rule (
@@ -541,6 +543,10 @@ fn migrate_columns(db: &Connection) -> DbResult<()> {
     ensure_col(db, "manga_image_cache", &mic, "last_error", "text")?;
     ensure_col(db, "manga_image_cache", &mic, "file_path", "text not null default ''")?;
 
+    let sls = table_columns(db, "source_login_state")?;
+    ensure_col(db, "source_login_state", &sls, "login_expired", "integer not null default 0")?;
+    ensure_col(db, "source_login_state", &sls, "login_checked_at", "integer")?;
+
     for tbl in ["audio_cache", "cover_cache"] {
         let c = table_columns(db, tbl)?;
         ensure_col(db, tbl, &c, "file_path", "text not null default ''")?;
@@ -740,6 +746,18 @@ mod tests {
         let (stored_logged_in, _, stored_cookies) = db.get_source_login_status("https://demo.test");
         assert!(stored_logged_in);
         assert_eq!(stored_cookies, 2);
+        // Persisted live-check expiry surfaces in list/detail and clears on new credentials.
+        db.set_source_login_expired("https://demo.test", true).unwrap();
+        let listed = db.list_sources(None).unwrap();
+        assert_eq!(listed[0].login_expired, Some(true));
+        assert!(db.get_source_login_state("https://demo.test").unwrap().login_expired);
+        db.set_source_cookie("https://demo.test", "https://demo.test/login", "session=xyz").unwrap();
+        // Automatic Set-Cookie harvest must not clear a live-check expiry.
+        assert_eq!(db.list_sources(None).unwrap()[0].login_expired, Some(true));
+        db.clear_source_login_expired("https://demo.test").unwrap();
+        let listed = db.list_sources(None).unwrap();
+        assert_eq!(listed[0].login_expired, None);
+        assert!(!db.get_source_login_state("https://demo.test").unwrap().login_expired);
         db.clear_source_login_state("https://demo.test").unwrap();
         let listed = db.list_sources(None).unwrap();
         assert!(!listed[0].logged_in);

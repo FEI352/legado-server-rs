@@ -70,6 +70,17 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
         }
       })
       setFormData(initialData)
+      if (res.loggedIn || res.loginExpired) {
+        try {
+          const check = await api.checkSourceLogin(sourceId)
+          setLiveCheck(check)
+          if (!!check.loggedIn !== !!res.loggedIn || !!check.loginExpired !== !!res.loginExpired) {
+            onStatusChangedRef.current?.()
+          }
+        } catch {
+          // 静默实时检测失败时保留已存储的登录状态
+        }
+      }
       onStatusChangedRef.current?.()
     } catch (err: any) {
       onToast(err.message || t('source.loadLoginUiFailed', '获取登录界面失败'), 'error')
@@ -262,6 +273,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
       setCheckingLogin(true)
       const res = await api.checkSourceLogin(sourceId)
       setLiveCheck(res)
+      onStatusChangedRef.current?.()
       if (res.loggedIn) {
         onToast(res.message || t('source.loginCheckOkToast', '登录态有效'), 'success')
       } else if (uiResponse?.loggedIn || res.loginExpired) {
@@ -411,11 +423,14 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
   }
 
   const storedLoggedIn = !!uiResponse?.loggedIn
+  const storedExpired = !!uiResponse?.loginExpired
   const bannerStatus: 'logged-in' | 'expired' | 'logged-out' = liveCheck
-    ? (liveCheck.loggedIn ? 'logged-in' : storedLoggedIn || liveCheck.loginExpired ? 'expired' : 'logged-out')
-    : storedLoggedIn
-      ? 'logged-in'
-      : 'logged-out'
+    ? (liveCheck.loggedIn ? 'logged-in' : storedLoggedIn || storedExpired || liveCheck.loginExpired ? 'expired' : 'logged-out')
+    : storedExpired
+      ? 'expired'
+      : storedLoggedIn
+        ? 'logged-in'
+        : 'logged-out'
   const bannerParts: string[] = []
   if (bannerStatus === 'logged-in') {
     bannerParts.push(t('source.loginStatusBannerLoggedIn', '当前状态：已登录'))
@@ -429,6 +444,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
   } else if (bannerStatus === 'expired') {
     bannerParts.push(t('source.loginStatusBannerExpired', '当前状态：登录已过期'))
     if (liveCheck) bannerParts.push(t('source.loginStatusBannerLiveExpired', '已保存凭据未通过实时检测，请重新登录'))
+    else if (storedExpired) bannerParts.push(t('source.loginExpiredDetail', '登录已过期，请重新登录'))
     const updated = formatLoginTime(uiResponse?.loginUpdatedAt)
     if (updated) bannerParts.push(t('source.loginUpdatedAtDetail', { time: updated, defaultValue: `更新于 ${updated}` }))
   } else {

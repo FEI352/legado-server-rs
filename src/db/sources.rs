@@ -224,7 +224,7 @@ impl Database {
             if let Some(q) = q {
                 let pat = format!("%{q}%");
                 let mut stmt = db.prepare(
-                    "select s.id, s.name, s.source_url, s.source_group, s.enabled, s.is_js, s.updated_at, s.version, s.has_login, l.login_info, l.login_header, l.cookie_jar, l.updated_at from source s left join source_login_state l on l.source_id = s.id where s.name like ?1 or s.source_url like ?2 order by s.name collate nocase",
+                    "select s.id, s.name, s.source_url, s.source_group, s.enabled, s.is_js, s.updated_at, s.version, s.has_login, l.login_info, l.login_header, l.cookie_jar, l.updated_at, l.login_expired from source s left join source_login_state l on l.source_id = s.id where s.name like ?1 or s.source_url like ?2 order by s.name collate nocase",
                 )?;
                 let rows = stmt.query_map(params![pat, pat], row_to_source_summary)?;
                 for r in rows {
@@ -232,7 +232,7 @@ impl Database {
                 }
             } else {
                 let mut stmt = db.prepare(
-                    "select s.id, s.name, s.source_url, s.source_group, s.enabled, s.is_js, s.updated_at, s.version, s.has_login, l.login_info, l.login_header, l.cookie_jar, l.updated_at from source s left join source_login_state l on l.source_id = s.id order by s.name collate nocase",
+                    "select s.id, s.name, s.source_url, s.source_group, s.enabled, s.is_js, s.updated_at, s.version, s.has_login, l.login_info, l.login_header, l.cookie_jar, l.updated_at, l.login_expired from source s left join source_login_state l on l.source_id = s.id order by s.name collate nocase",
                 )?;
                 let rows = stmt.query_map([], row_to_source_summary)?;
                 for r in rows {
@@ -284,8 +284,8 @@ impl Database {
                 }
             }
             let sql = format!(
-                "select id, name, source_url, source_group, enabled, is_js, updated_at, version, has_login
-                 from source where {} order by name collate nocase",
+                "select s.id, s.name, s.source_url, s.source_group, s.enabled, s.is_js, s.updated_at, s.version, s.has_login, l.login_info, l.login_header, l.cookie_jar, l.updated_at, l.login_expired
+                 from source s left join source_login_state l on l.source_id = s.id where {} order by s.name collate nocase",
                 conds.join(" and ")
             );
             let mut stmt = db.prepare(&sql)?;
@@ -800,7 +800,7 @@ impl Database {
         self.read(|db| {
             let rec = db
                 .query_row(
-                    "select source_id, login_info, login_header, source_variable, source_kv, cookie_jar, updated_at
+                    "select source_id, login_info, login_header, source_variable, source_kv, cookie_jar, login_expired, login_checked_at, updated_at
                      from source_login_state where source_id = ?1",
                     params![source_id],
                     |r| {
@@ -820,7 +820,9 @@ impl Database {
                             cookie_jar: jar_raw
                                 .and_then(|s| serde_json::from_str(&s).ok())
                                 .unwrap_or_default(),
-                            updated_at: r.get(6)?,
+                            login_expired: r.get::<_, Option<i64>>(6)?.unwrap_or(0) != 0,
+                            login_checked_at: r.get(7)?,
+                            updated_at: r.get(8)?,
                         })
                     },
                 )
@@ -839,14 +841,16 @@ impl Database {
         let jar_json = serde_json::to_string(&rec.cookie_jar).unwrap_or_else(|_| "{}".into());
         self.write(|db| {
             db.execute(
-                "insert into source_login_state(source_id, login_info, login_header, source_variable, source_kv, cookie_jar, updated_at)
-                 values(?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "insert into source_login_state(source_id, login_info, login_header, source_variable, source_kv, cookie_jar, login_expired, login_checked_at, updated_at)
+                 values(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  on conflict(source_id) do update set
                    login_info = excluded.login_info,
                    login_header = excluded.login_header,
                    source_variable = excluded.source_variable,
                    source_kv = excluded.source_kv,
                    cookie_jar = excluded.cookie_jar,
+                   login_expired = excluded.login_expired,
+                   login_checked_at = excluded.login_checked_at,
                    updated_at = excluded.updated_at",
                 params![
                     rec.source_id,
@@ -855,6 +859,8 @@ impl Database {
                     rec.source_variable,
                     kv_json,
                     jar_json,
+                    if rec.login_expired { 1 } else { 0 },
+                    rec.login_checked_at,
                     now
                 ],
             )?;
@@ -865,6 +871,8 @@ impl Database {
     pub fn save_source_login_info(&self, source_id: &str, login_info: HashMap<String, String>) -> DbResult<()> {
         let mut st = self.get_source_login_state(source_id)?;
         st.login_info = login_info;
+        st.login_expired = false;
+        st.login_checked_at = None;
         self.save_source_login_state_record(&st)
     }
 
@@ -894,7 +902,38 @@ impl Database {
     pub fn save_source_login_header(&self, source_id: &str, header: Option<String>) -> DbResult<()> {
         let mut st = self.get_source_login_state(source_id)?;
         st.login_header = header.filter(|s| !s.trim().is_empty());
+        st.login_expired = false;
+        st.login_checked_at = None;
         self.save_source_login_state_record(&st)
+    }
+
+    /// Persist the latest live login-check verdict without touching stored credentials.
+    pub fn set_source_login_expired(&self, source_id: &str, expired: bool) -> DbResult<()> {
+        let now = now_ms();
+        self.write(|db| {
+            db.execute(
+                "update source_login_state set login_expired = ?1, login_checked_at = ?2 where source_id = ?3",
+                params![if expired { 1 } else { 0 }, now, source_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn get_source_login_expired(&self, source_id: &str) -> bool {
+        self.get_source_login_state(source_id)
+            .map(|s| s.login_expired)
+            .unwrap_or(false)
+    }
+
+    /// Explicit login credentials were just saved: drop a stale expiry flag.
+    pub fn clear_source_login_expired(&self, source_id: &str) -> DbResult<()> {
+        self.write(|db| {
+            db.execute(
+                "update source_login_state set login_expired = 0, login_checked_at = null where source_id = ?1",
+                params![source_id],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn save_source_variable(&self, source_id: &str, variable: Option<String>) -> DbResult<()> {
@@ -1255,11 +1294,14 @@ fn row_to_source_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<SourceSummar
             source_variable: None,
             source_kv: HashMap::new(),
             cookie_jar: jar,
+            login_expired: false,
+            login_checked_at: None,
             updated_at: state_updated_at.unwrap_or(0),
         })
     } else {
         (false, None, 0)
     };
+    let state_expired = r.get::<_, Option<i64>>(13)?.unwrap_or(0) != 0;
     Ok(SourceSummary {
         id: r.get(0)?,
         name: r.get(1)?,
@@ -1271,9 +1313,7 @@ fn row_to_source_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<SourceSummar
         logged_in,
         login_updated_at,
         cookie_count,
-        // Stored cookies carry no per-cookie expiry metadata in this schema;
-        // expiry is only knowable via a live loginCheckJs run.
-        login_expired: None,
+        login_expired: if state_expired { Some(true) } else { None },
         updated_at: r.get(6)?,
         version: r.get(7)?,
     })

@@ -2135,6 +2135,12 @@ impl RuleRunner {
         if let Some(main_js) = obj.get("mainJs").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
             let raw = self.run_main_js_content(main_js, source_key, chapter_url, book_ctx)?;
             let cleaned = clean_content(&raw, Some(chapter_url));
+            if crate::content_processor::is_locked_preview_content(&cleaned) {
+                return Err(RuleExecutionError(format!(
+                    "{}该章节仅返回试读/登录墙内容（登录态可能已失效或未订阅），请重新登录书源后重试",
+                    crate::content_processor::LOCKED_PREVIEW_ERR_PREFIX
+                )));
+            }
             return Ok(ChapterContent {
                 title: None,
                 content: cleaned.clone(),
@@ -2183,6 +2189,13 @@ impl RuleRunner {
                     text = re.replace_all(&text, "").into_owned();
                 }
             }
+        }
+
+        if crate::content_processor::is_locked_preview_content(&text) {
+            return Err(RuleExecutionError(format!(
+                "{}该章节仅返回试读/登录墙内容（登录态可能已失效或未订阅），请重新登录书源后重试",
+                crate::content_processor::LOCKED_PREVIEW_ERR_PREFIX
+            )));
         }
 
         if text.trim().is_empty() {
@@ -2417,7 +2430,14 @@ impl RuleRunner {
         let check_js = obj.get("loginCheckJs").and_then(Value::as_str).map(str::trim).unwrap_or("");
         if check_js.is_empty() {
             let (logged_in, login_updated_at, cookie_count) = self.db.get_source_login_status(source_key);
-            return SourceLoginCheckResult { logged_in, message: None, cookie_count, login_updated_at, login_expired: None };
+            let expired = self.db.get_source_login_expired(source_key);
+            return SourceLoginCheckResult {
+                logged_in,
+                message: None,
+                cookie_count,
+                login_updated_at,
+                login_expired: if expired { Some(true) } else { None },
+            };
         }
         let sb = self.sandbox();
         let mut ctx = self.build_exec_context(&obj, source_key, None);
@@ -2429,12 +2449,16 @@ impl RuleRunner {
         let ok = t.eq_ignore_ascii_case("true")
             || (!t.is_empty() && !t.eq_ignore_ascii_case("false") && t != "0" && !t.contains("未登录"));
         let (stored_logged_in, login_updated_at, cookie_count) = self.db.get_source_login_status(source_key);
+        let expired = !ok && stored_logged_in;
+        if stored_logged_in || ok {
+            let _ = self.db.set_source_login_expired(source_key, expired);
+        }
         SourceLoginCheckResult {
             logged_in: ok,
             message: if t.is_empty() { ctx.last_error } else { Some(t.to_string()) },
             cookie_count,
             login_updated_at,
-            login_expired: if !ok && stored_logged_in { Some(true) } else { None },
+            login_expired: if expired { Some(true) } else { None },
         }
     }
 

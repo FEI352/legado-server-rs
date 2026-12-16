@@ -292,6 +292,8 @@ pub struct SourceLoginStateRecord {
     pub source_variable: Option<String>,
     pub source_kv: HashMap<String, String>,
     pub cookie_jar: HashMap<String, String>,
+    pub login_expired: bool,
+    pub login_checked_at: Option<i64>,
     pub updated_at: i64,
 }
 
