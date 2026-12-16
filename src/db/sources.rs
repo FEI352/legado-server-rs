@@ -970,20 +970,27 @@ impl Database {
         if host.is_empty() {
             return String::new();
         }
-        let mut domains = Vec::new();
-        let parts: Vec<&str> = host.split('.').collect();
-        for i in 0..parts.len() {
-            let candidate = parts[i..].join(".");
-            if parts.len() - i >= 2 || i == 0 {
-                domains.push(candidate);
-            }
-        }
-        domains.reverse(); // parent first so subdomain overrides parent
+        // Match exact host, parent domains, AND sibling subdomains on the same
+        // registrable site. Cookies for a book source are scoped to that source,
+        // so https://www.qidian.com login cookies must be visible to my./m./vipreader.
+        let mut keys: Vec<&String> = st
+            .cookie_jar
+            .keys()
+            .filter(|k| cookie_domain_matches_host(k, &host))
+            .collect();
+        // Parent domains first, exact host last so more specific values win.
+        keys.sort_by(|a, b| {
+            let score = |k: &str| {
+                let kk = k.trim_start_matches('.').to_ascii_lowercase();
+                (kk.split('.').count(), if kk == host { 1 } else { 0 }, kk)
+            };
+            score(a).cmp(&score(b))
+        });
         let mut merged: BTreeMap<String, String> = BTreeMap::new();
-        for d in domains {
-            if let Some(raw) = st.cookie_jar.get(&d) {
-                for (k, v) in parse_cookie_kv(raw) {
-                    merged.insert(k, v);
+        for k in keys {
+            if let Some(raw) = st.cookie_jar.get(k) {
+                for (name, value) in parse_cookie_kv(raw) {
+                    merged.insert(name, value);
                 }
             }
         }
@@ -996,27 +1003,64 @@ impl Database {
 
     pub fn set_source_cookie(&self, source_id: &str, url: &str, cookie_str: &str) -> DbResult<usize> {
         let host = extract_host_lower(url);
-        let key = if host.is_empty() { url.trim().to_string() } else { host };
-        let parsed = parse_cookie_string(cookie_str);
-        if parsed.is_empty() {
+        let default_key = if host.is_empty() {
+            url.trim().to_string()
+        } else {
+            registrable_domain(&host)
+        };
+        let entries = parse_cookie_entries(cookie_str);
+        if entries.is_empty() {
             return Ok(0);
         }
-        let mut st = self.get_source_login_state(source_id)?;
-        let mut merged: BTreeMap<String, String> = st
-            .cookie_jar
-            .get(&key)
-            .map(|s| parse_cookie_kv(s).into_iter().collect())
-            .unwrap_or_default();
-        let count = parsed.len();
-        for (k, v) in parsed {
-            merged.insert(k, v);
+        let source_host_reg = if host.is_empty() { String::new() } else { registrable_domain(&host) };
+        // Group entries by target cookie domain so Cookie-Editor JSON domain fields are
+        // preserved instead of being flattened onto the source URL host.
+        let mut grouped: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+        for entry in &entries {
+            let target = match entry.domain.as_deref() {
+                Some(d) => {
+                    let dnorm = d
+                        .trim()
+                        .trim_start_matches('.')
+                        .trim_end_matches('.')
+                        .to_ascii_lowercase();
+                    if dnorm.is_empty() {
+                        default_key.clone()
+                    } else if !source_host_reg.is_empty() && registrable_domain(&dnorm) == source_host_reg {
+                        // Same-site cookies are shared across all subdomains of the source.
+                        source_host_reg.clone()
+                    } else {
+                        dnorm
+                    }
+                }
+                None => default_key.clone(),
+            };
+            if target.is_empty() {
+                continue;
+            }
+            grouped
+                .entry(target)
+                .or_default()
+                .push((entry.name.clone(), entry.value.clone()));
         }
-        let joined = merged
-            .into_iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join("; ");
-        st.cookie_jar.insert(key, joined);
+        let mut st = self.get_source_login_state(source_id)?;
+        let count = entries.len();
+        for (key, parsed) in grouped {
+            let mut merged: BTreeMap<String, String> = st
+                .cookie_jar
+                .get(&key)
+                .map(|s| parse_cookie_kv(s).into_iter().collect())
+                .unwrap_or_default();
+            for (k, v) in parsed {
+                merged.insert(k, v);
+            }
+            let joined = merged
+                .into_iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("; ");
+            st.cookie_jar.insert(key, joined);
+        }
         self.save_source_login_state_record(&st)?;
         Ok(count)
     }
@@ -1367,6 +1411,45 @@ pub fn extract_host_lower(url: &str) -> String {
     String::new()
 }
 
+pub fn registrable_domain(host: &str) -> String {
+    let h = host.trim().trim_start_matches('.').trim_end_matches('.').to_ascii_lowercase();
+    if h.is_empty() {
+        return h;
+    }
+    if h.parse::<std::net::Ipv4Addr>().is_ok() || h.parse::<std::net::Ipv6Addr>().is_ok() {
+        return h;
+    }
+    let parts: Vec<&str> = h.split('.').filter(|s| !s.is_empty()).collect();
+    if parts.len() <= 2 {
+        return parts.join(".");
+    }
+    const MULTIPART_TLDS: &[&str] = &[
+        "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn",
+        "com.tw", "org.tw", "com.hk", "co.jp", "ne.jp",
+        "co.uk", "com.au", "com.sg", "com.my", "com.br",
+    ];
+    let last2 = format!("{}.{}", parts[parts.len() - 2], parts[parts.len() - 1]);
+    if MULTIPART_TLDS.contains(&last2.as_str()) && parts.len() >= 3 {
+        format!("{}.{last2}", parts[parts.len() - 3])
+    } else {
+        last2
+    }
+}
+
+fn cookie_domain_matches_host(cookie_domain: &str, host: &str) -> bool {
+    let k = cookie_domain.trim().trim_start_matches('.').trim_end_matches('.').to_ascii_lowercase();
+    let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if k.is_empty() || h.is_empty() {
+        return false;
+    }
+    if k == h || h.ends_with(&format!(".{k}")) {
+        return true;
+    }
+    let kr = registrable_domain(&k);
+    let hr = registrable_domain(&h);
+    !kr.is_empty() && kr == hr
+}
+
 pub fn extract_cookie_pair(set_cookie: &str) -> Option<String> {
     let first = set_cookie.split(';').next()?.trim();
     let (k, v) = first.split_once('=')?;
@@ -1416,12 +1499,25 @@ pub fn parse_cookie_kv(raw: &str) -> Vec<(String, String)> {
     out
 }
 
-pub fn parse_cookie_string(raw: &str) -> Vec<(String, String)> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CookieEntry {
+    pub name: String,
+    pub value: String,
+    pub domain: Option<String>,
+}
+
+pub fn parse_cookie_entries(raw: &str) -> Vec<CookieEntry> {
     let t = raw.trim();
     if t.is_empty() {
         return Vec::new();
     }
-    // 1. JSON array (Cookie-Editor format)
+    let plain = |pairs: Vec<(String, String)>| -> Vec<CookieEntry> {
+        pairs
+            .into_iter()
+            .map(|(name, value)| CookieEntry { name, value, domain: None })
+            .collect()
+    };
+    // 1. JSON array (Cookie-Editor format) — keep each item's domain
     if t.starts_with('[') {
         if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(t) {
             let mut out = Vec::new();
@@ -1430,8 +1526,19 @@ pub fn parse_cookie_string(raw: &str) -> Vec<(String, String)> {
                     item.get("name").and_then(Value::as_str),
                     item.get("value").and_then(Value::as_str),
                 ) {
-                    if !n.trim().is_empty() {
-                        out.push((n.trim().to_string(), v.to_string()));
+                    let n = n.trim();
+                    if !n.is_empty() {
+                        let domain = item
+                            .get("domain")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(String::from);
+                        out.push(CookieEntry {
+                            name: n.to_string(),
+                            value: v.to_string(),
+                            domain,
+                        });
                     }
                 }
             }
@@ -1448,12 +1555,16 @@ pub fn parse_cookie_string(raw: &str) -> Vec<(String, String)> {
                 .or_else(|| obj.get("cookie"))
                 .and_then(Value::as_str)
             {
-                return parse_cookie_kv(c);
+                return plain(parse_cookie_kv(c));
             }
             let mut out = Vec::new();
             for (k, v) in obj {
                 if let Some(s) = v.as_str() {
-                    out.push((k, s.to_string()));
+                    out.push(CookieEntry {
+                        name: k,
+                        value: s.to_string(),
+                        domain: None,
+                    });
                 }
             }
             if !out.is_empty() {
@@ -1461,7 +1572,7 @@ pub fn parse_cookie_string(raw: &str) -> Vec<(String, String)> {
             }
         }
     }
-    // 3. Netscape tab-separated format
+    // 3. Netscape tab-separated format (domain in column 1)
     if t.contains('\t') {
         let mut out = Vec::new();
         for line in t.lines() {
@@ -1471,7 +1582,12 @@ pub fn parse_cookie_string(raw: &str) -> Vec<(String, String)> {
             }
             let cols: Vec<&str> = l.split('\t').collect();
             if cols.len() >= 7 && !cols[5].trim().is_empty() {
-                out.push((cols[5].trim().to_string(), cols[6].trim().to_string()));
+                let domain = cols[0].trim();
+                out.push(CookieEntry {
+                    name: cols[5].trim().to_string(),
+                    value: cols[6].trim().to_string(),
+                    domain: if domain.is_empty() { None } else { Some(domain.to_string()) },
+                });
             }
         }
         if !out.is_empty() {
@@ -1479,5 +1595,12 @@ pub fn parse_cookie_string(raw: &str) -> Vec<(String, String)> {
         }
     }
     // 4. Standard k=v; k2=v2
-    parse_cookie_kv(t)
+    plain(parse_cookie_kv(t))
+}
+
+pub fn parse_cookie_string(raw: &str) -> Vec<(String, String)> {
+    parse_cookie_entries(raw)
+        .into_iter()
+        .map(|e| (e.name, e.value))
+        .collect()
 }

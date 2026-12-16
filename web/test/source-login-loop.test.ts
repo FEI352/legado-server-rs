@@ -62,7 +62,7 @@ test('SourceLoginModal - parent refresh with a new source object does not loop l
           sourceId: 'https://www.qidian.com',
           sourceName: '起点中文',
           hasLogin: true,
-          loginUi: [],
+          loginUi: [{ name: '用户名', type: 'text' }],
           loginInfo: {},
           loginHeader: null,
           sourceVariable: null,
@@ -120,6 +120,13 @@ test('SourceLoginModal - parent refresh with a new source object does not loop l
     assert.equal(uiCalls, 1, '/login-ui 只应请求 1 次')
     assert.equal(checkCalls, 1, '/login-check 只应请求 1 次')
     assert.ok(parentRenders >= 2, '父组件应因刷新回调以新 source 对象重渲染')
+
+    const form = container.querySelector('.source-login-flex-form')
+    assert.ok(form, '可视化登录表单应渲染')
+    const pasteButton = Array.from(form!.querySelectorAll('button')).find(btn =>
+      (btn.textContent || '').includes('粘贴 Cookie / Token'),
+    )
+    assert.ok(pasteButton, '粘贴 Cookie / Token 入口应位于主操作区')
 
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 250))

@@ -700,6 +700,7 @@ pub fn build_search_snippet(content: &str, query: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::sources::parse_cookie_entries;
     use crate::models::{
         BookmarkSaveRequest, BookshelfWriteRequest, Chapter, ChapterContent, ReadingProgress,
         ReplaceRule,
@@ -861,5 +862,43 @@ mod tests {
             .unwrap();
         assert!(!rule.id.is_empty());
         assert_eq!(db.get_enabled_replace_rules().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn cookies_shared_across_source_subdomains_and_preserve_domains() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(tmp.path().join("legado.sqlite")).unwrap();
+        db.initialize(Some("secret123")).unwrap();
+        let src = "https://www.qidian.com";
+
+        // Plain cookie string imported on www must also reach my./m. subdomains.
+        db.set_source_cookie(src, src, "ywguid=abc; w_tsfp=def").unwrap();
+        let my_cookie = db.get_source_cookie(src, "https://my.qidian.com/");
+        assert!(my_cookie.contains("ywguid=abc"));
+        assert!(my_cookie.contains("w_tsfp=def"));
+
+        // Cookie-Editor JSON keeps each item's domain and keeps third-party cookies isolated.
+        let json = r#"[
+            {"name":"token","value":"t1","domain":".qidian.com"},
+            {"name":"sid","value":"s1","domain":"www.qidian.com"},
+            {"name":"hm","value":"h1","domain":"hm.baidu.com"}
+        ]"#;
+        let entries = parse_cookie_entries(json);
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].domain.as_deref(), Some(".qidian.com"));
+        db.set_source_cookie(src, src, json).unwrap();
+
+        let chapter_cookie = db.get_source_cookie(src, "https://m.qidian.com/chapter/1");
+        assert!(chapter_cookie.contains("token=t1"));
+        assert!(chapter_cookie.contains("sid=s1"));
+        assert!(!chapter_cookie.contains("hm=h1"));
+        let baidu_cookie = db.get_source_cookie(src, "https://hm.baidu.com/hm.js");
+        assert!(baidu_cookie.contains("hm=h1"));
+        assert!(!baidu_cookie.contains("token=t1"));
+
+        let uk_src = "https://www.foo.co.uk";
+        db.set_source_cookie(uk_src, uk_src, "uk=1").unwrap();
+        assert!(db.get_source_cookie(uk_src, "https://api.foo.co.uk/").contains("uk=1"));
+        assert!(!db.get_source_cookie(uk_src, "https://bar.co.uk/").contains("uk=1"));
     }
 }

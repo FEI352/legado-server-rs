@@ -12,6 +12,7 @@ pub mod js_sandbox;
 pub mod local_book_parser;
 pub mod models;
 pub mod network_security;
+pub mod qidian_fock;
 pub mod routes;
 pub mod rule_runner;
 pub mod services;

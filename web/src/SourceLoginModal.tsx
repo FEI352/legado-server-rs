@@ -526,16 +526,6 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
                     type="button"
                     className="subtle-button"
                     onClick={() => {
-                      setCookieModalOpen(true)
-                      setMenuOpen(false)
-                    }}
-                  >
-                    🍪 {t('source.quickFillCookie', '快捷填入 Cookie')}
-                  </button>
-                  <button
-                    type="button"
-                    className="subtle-button"
-                    onClick={() => {
                       setBookmarkletModalOpen(true)
                       setMenuOpen(false)
                     }}
@@ -679,14 +669,22 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
                 handleSaveAndLogin()
               }}
             >
-              <div style={{ flex: '1 1 100%', width: '100%' }}>
+              <div style={{ flex: '1 1 100%', width: '100%', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="primary-button"
-                  style={{ width: '100%' }}
+                  style={{ flex: '1 1 220px' }}
                   onClick={openBuiltInBrowser}
                 >
                   🖥 {t('source.loginWithBrowserRecommended', '用内置浏览器登录（推荐）')}
+                </button>
+                <button
+                  type="button"
+                  className="subtle-button"
+                  style={{ flex: '1 1 180px', padding: '10px 14px' }}
+                  onClick={() => setCookieModalOpen(true)}
+                >
+                  🍪 {t('source.pasteCookieToken', '粘贴 Cookie / Token (支持 JSON / 键值对)')}
                 </button>
               </div>
               {uiResponse.loginUi.map((item, idx) => renderControl(item, idx))}
@@ -725,12 +723,12 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
           <div className="modal-backdrop top-layer-modal-backdrop" onClick={() => setCookieModalOpen(false)}>
             <div className="source-login-dialog" style={{ width: 'min(500px, 94vw)' }} onClick={e => e.stopPropagation()}>
               <div className="source-login-header">
-                <h3>{t('source.quickFillCookieModalTitle', '快捷填入 Cookie')}</h3>
+                <h3>{t('source.pasteCookieToken', '粘贴 Cookie / Token (支持 JSON / 键值对)')}</h3>
                 <button type="button" className="source-login-action-btn" onClick={() => setCookieModalOpen(false)}>✕</button>
               </div>
               <div className="source-login-body" style={{ padding: '16px' }}>
                 <p style={{ margin: '0 0 10px', fontSize: '12px', color: 'var(--muted)' }}>
-                  {t('source.quickFillCookieDesc', '将目标网站登录后的 Cookie 字符串粘贴在下方（服务端将自动按域名持久化合并）：')}
+                  {t('source.quickFillCookieDesc', '粘贴 Cookie 字符串或 Cookie-Editor 导出的 JSON，服务端会按域名自动合并持久化：')}
                 </p>
                 <textarea
                   className="source-login-textarea"

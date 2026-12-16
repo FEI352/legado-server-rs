@@ -2149,8 +2149,29 @@ impl RuleRunner {
             });
         }
 
-        let (raw_extracted, raw_title, body, src_obj, sandbox, mut exec_ctx) =
+        let (mut raw_extracted, raw_title, body, src_obj, sandbox, mut exec_ctx) =
             self.eval_raw_content_rule(source_json, chapter_url, book_ctx).await?;
+
+        // Qidian now renders chapters via Fock WASM with the SSR payload encrypted.
+        // If the content rule produced nothing usable, decrypt the embedded payload.
+        let extracted_len = clean_content(&raw_extracted, Some(chapter_url)).chars().count();
+        if extracted_len < 600 && body.contains("vite-plugin-ssr_pageContext") && body.contains("\"fkp\"") {
+            let cookie_hdr = self.db.get_source_cookie(source_key, chapter_url);
+            match crate::qidian_fock::decrypt_chapter(&self.client, &body, &cookie_hdr).await {
+                Ok(Some(plain)) => {
+                    let plain_len = clean_content(&plain, Some(chapter_url)).chars().count();
+                    if plain_len > extracted_len {
+                        raw_extracted = plain;
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    if raw_extracted.trim().is_empty() {
+                        exec_ctx.last_error = Some(format!("起点正文解密失败: {e}"));
+                    }
+                }
+            }
+        }
 
         let mut text = clean_content(&raw_extracted, Some(chapter_url));
 
@@ -2425,7 +2446,7 @@ impl RuleRunner {
 
     pub fn check_login_status(&self, source_json: &str, source_key: &str) -> SourceLoginCheckResult {
         let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(source_json) else {
-            return SourceLoginCheckResult { logged_in: false, message: Some("书源 JSON 无效".into()), cookie_count: 0, login_updated_at: None, login_expired: None };
+            return SourceLoginCheckResult { logged_in: false, message: Some("书源 JSON 无效".into()), cookie_count: 0, login_updated_at: None, login_expired: Some(false) };
         };
         let check_js = obj.get("loginCheckJs").and_then(Value::as_str).map(str::trim).unwrap_or("");
         if check_js.is_empty() {
@@ -2436,7 +2457,7 @@ impl RuleRunner {
                 message: None,
                 cookie_count,
                 login_updated_at,
-                login_expired: if expired { Some(true) } else { None },
+                login_expired: Some(expired),
             };
         }
         let sb = self.sandbox();
@@ -2458,7 +2479,7 @@ impl RuleRunner {
             message: if t.is_empty() { ctx.last_error } else { Some(t.to_string()) },
             cookie_count,
             login_updated_at,
-            login_expired: if expired { Some(true) } else { None },
+            login_expired: Some(expired),
         }
     }
 
