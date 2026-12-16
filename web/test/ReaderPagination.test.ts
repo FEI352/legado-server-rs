@@ -212,6 +212,44 @@ test('ReaderPagination - MultiColumn: calculatePaginationLayout auto mode transi
   assert.equal(wideLayout.stride, 940) // 2 * (430 + 40) = 940
 })
 
+test('ReaderPagination - MultiColumn: odd/fractional viewport locks integer column geometry', () => {
+  for (const vw of [751, 751.4, 841, 901, 911, 981.9, 1093]) {
+    const layout = calculatePaginationLayout({ viewportWidth: vw, totalScrollWidth: 3000, columnGap: 40, columnMode: 'double' })
+    const available = Math.floor(vw)
+    assert.ok(Number.isInteger(layout.columnWidth), `vw=${vw} columnWidth 必须是整数`)
+    assert.ok(Number.isInteger(layout.contentWidth), `vw=${vw} contentWidth 必须是整数`)
+    assert.equal(layout.contentWidth, layout.columnWidth * 2 + 40, `vw=${vw} contentWidth 必须等于 2*cw+gap`)
+    assert.ok(layout.contentWidth <= available, `vw=${vw} contentWidth 不得超出视口`)
+    assert.equal(layout.stride, layout.contentWidth + 40, `vw=${vw} stride 必须等于 contentWidth+gap`)
+    assert.equal(layout.stride, 2 * (layout.columnWidth + 40), `vw=${vw} stride 必须等于双页步长`)
+  }
+  for (const vw of [751, 751.4, 693, 980.9]) {
+    const layout = calculatePaginationLayout({ viewportWidth: vw, totalScrollWidth: 3000, columnGap: 40, columnMode: 'single' })
+    assert.equal(layout.columnWidth, Math.floor(vw), `vw=${vw} 单栏 columnWidth 必须取整`)
+    assert.equal(layout.contentWidth, Math.floor(vw), `vw=${vw} 单栏 contentWidth 必须取整`)
+    assert.equal(layout.stride, Math.floor(vw) + 40)
+  }
+  const odd = calculatePaginationLayout({ viewportWidth: 751, totalScrollWidth: 0, columnGap: 40, columnMode: 'double' })
+  assert.equal(odd.columnWidth, 355)
+  assert.equal(odd.contentWidth, 750)
+  assert.equal(odd.stride, 790)
+})
+
+test('ReaderPagination - MultiColumn: column body width is locked to layout contentWidth', () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url))
+  const reader = fs.readFileSync(path.resolve(testDir, '../src/ReaderScreen.tsx'), 'utf-8')
+  assert.match(
+    reader,
+    /style=\{\{ width: `\$\{contentWidth\}px`, columnWidth: `\$\{columnWidth\}px`, columnGap: `\$\{columnGap\}px` \}\}/,
+    '分栏正文必须显式锁定 width=contentWidth，避免 CSS 多列均分宽度造成亚像素漂移',
+  )
+  assert.match(
+    reader,
+    /Math\.floor\(el\.getBoundingClientRect\(\)\.width\)/,
+    '分页视口宽度必须读取并向下取整 getBoundingClientRect().width，不能用会四舍五入的 clientWidth',
+  )
+})
+
 test('ReaderPagination - MultiColumn: stride 恒等于双页步长且不超出视口（防错位回归）', () => {
   for (const vw of [800, 840, 900, 1048, 1080, 1400]) {
     const layout = calculatePaginationLayout({ viewportWidth: vw, totalScrollWidth: 5000, columnGap: 40, columnMode: 'double' })

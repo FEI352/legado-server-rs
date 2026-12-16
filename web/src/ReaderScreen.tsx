@@ -399,6 +399,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
   const [pageIndex, setPageIndex] = useState(0)
   const [pageCount, setPageCount] = useState(1)
   const [columnWidth, setColumnWidth] = useState(600)
+  const [contentWidth, setContentWidth] = useState(600)
   const columnWidthRef = useRef(600)
   /** measurePagination 代次令牌：每次新的测量调用递增，旧实例的 rAF 链发现代次过期即退出。
    *  没有它，设置切换（栏模式/版心宽度）后旧闭包与新闭包的 rAF 会反复互抢 columnWidthRef，
@@ -2064,7 +2065,11 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     const viewport = viewportRef.current
     const body = bodyRef.current
     if (!viewport || !body) return
-    const w = viewport.clientWidth
+    const rectWidth = (el: HTMLElement) => {
+      const measured = Math.floor(el.getBoundingClientRect().width)
+      return measured > 0 ? measured : el.clientWidth
+    }
+    const w = rectWidth(viewport)
     if (w <= 0) return
     if (loading || !content) return
 
@@ -2075,7 +2080,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
       const vp = viewportRef.current
       const bd = bodyRef.current
       if (!vp || !bd) return
-      const vw = vp.clientWidth
+      const vw = rectWidth(vp)
       if (vw <= 0) return
 
       const desired = calculatePaginationLayout({
@@ -2087,6 +2092,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
       if (desired.columnWidth !== columnWidthRef.current) {
         columnWidthRef.current = desired.columnWidth
         setColumnWidth(desired.columnWidth)
+        setContentWidth(desired.contentWidth)
         setStride(desired.stride)
         setIsDoubleColumn(desired.isDoubleColumn)
         setLayoutReadySig('')
@@ -2102,6 +2108,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
       })
 
       setColumnWidth(layout.columnWidth)
+      setContentWidth(layout.contentWidth)
       setStride(layout.stride)
       setIsDoubleColumn(layout.isDoubleColumn)
       setPageCount(layout.pageCount)
@@ -2933,7 +2940,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
               }}
             >
               <div className={`reader-paginated-track ${chapterTurn ? 'is-turning' : ''}`} style={{ transform: `translateX(-${paginationReady ? pageIndex * stride : 0}px)` }}>
-                <article ref={bodyRef} className={`reader-paginated-column-body font-${settings.font}`} style={{ columnWidth: `${columnWidth}px`, columnGap: `${columnGap}px` }}>
+                <article ref={bodyRef} className={`reader-paginated-column-body font-${settings.font}`} style={{ width: `${contentWidth}px`, columnWidth: `${columnWidth}px`, columnGap: `${columnGap}px` }}>
                   <h1>{displayedChapter ? convertParagraphText(formatChapterTitle(displayedChapter.title), settings.scriptConvertMode) : ''}</h1>
                   {loading && showLoadingSkeleton && <ReaderContentSkeleton />}
                   {message && <p className="reader-error">{message}</p>}

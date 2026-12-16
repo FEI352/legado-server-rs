@@ -72,6 +72,8 @@ export function chapterTurnClassName(phase: ChapterTurnPhase | null, direction: 
 export type PaginationLayout = {
   isDoubleColumn: boolean
   columnWidth: number
+  /** 内容盒（article）的精确宽度：双栏 = 2*columnWidth + columnGap，单栏 = columnWidth */
+  contentWidth: number
   stride: number
   pageCount: number
 }
@@ -87,24 +89,33 @@ export function calculatePaginationLayout({
   columnGap?: number
   columnMode?: 'auto' | 'single' | 'double'
 }): PaginationLayout {
-  const isDouble = isDoubleColumnActive(columnMode, viewportWidth)
+  // 规范：先把视口宽度向下取整，再把内容盒宽度锁死为整数像素。
+  // 否则在奇数/小数视口宽度（Chrome 非整数 DPR / 页面缩放）下，CSS multi-column
+  // 会把可用宽度均分给各列（如 (751-40)/2 = 355.5），实际列步长比 JS 计算的
+  // 2*(355+40)=790 每页多 1px，翻到第 11 页就累积 ~10px 把右栏裁掉。
+  const safeWidth = Math.max(0, Math.floor(viewportWidth))
+  const isDouble = isDoubleColumnActive(columnMode, safeWidth)
   if (isDouble) {
-    const columnWidth = Math.max(100, Math.floor((viewportWidth - columnGap) / 2))
+    const columnWidth = Math.max(100, Math.floor((safeWidth - columnGap) / 2))
+    const contentWidth = 2 * columnWidth + columnGap
     const stride = 2 * (columnWidth + columnGap)
     const pageCount = Math.max(1, Math.round((totalScrollWidth + columnGap) / stride))
     return {
       isDoubleColumn: true,
       columnWidth,
+      contentWidth,
       stride,
       pageCount,
     }
   } else {
-    const columnWidth = Math.max(100, viewportWidth)
+    const columnWidth = Math.max(100, safeWidth)
+    const contentWidth = columnWidth
     const stride = columnWidth + columnGap
     const pageCount = Math.max(1, Math.round((totalScrollWidth + columnGap) / (columnWidth + columnGap)))
     return {
       isDoubleColumn: false,
       columnWidth,
+      contentWidth,
       stride,
       pageCount,
     }
