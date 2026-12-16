@@ -999,7 +999,7 @@ impl BookCacheService {
         let book_name = self.db.cache_book_name(&req.source_id, &req.book_url);
         let book_ctx = BookContext::from_db(&self.db, &req.source_id, &req.book_url);
         let media_hdrs = self.runner.media_headers(&src.json, &src.id);
-        let cached_now = already
+        let mut cached_now = already
             .iter()
             .filter(|u| chapters.iter().any(|c| c.url == **u))
             .count() as i32;
