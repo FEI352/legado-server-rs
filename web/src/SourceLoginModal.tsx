@@ -50,12 +50,15 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
   const pendingBrowserActionRef = useRef<string | null>(null)
   /** 内置浏览器里点了「更新书源」线路后要导入的地址；非 null 即打开网络导入弹窗。 */
   // 内置浏览器里点到的一键导入链接（书源 / 订阅源 / 替换规则 / 朗读引擎）统一交给它按类型导入
-  const onlineImport = useOnlineImport({ onToast, onImported: () => { void loadLoginUi() } })
-
+  const onToastRef = useRef(onToast)
+  onToastRef.current = onToast
+  const tRef = useRef(t)
+  tRef.current = t
   const onStatusChangedRef = useRef(onStatusChanged)
   onStatusChangedRef.current = onStatusChanged
 
-  const loadLoginUi = useCallback(async () => {
+  const loadLoginUi = useCallback(async (notifyParent = false) => {
+    const translate = tRef.current
     try {
       setLoading(true)
       setLiveCheck(null)
@@ -74,24 +77,34 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
         try {
           const check = await api.checkSourceLogin(sourceId)
           setLiveCheck(check)
-          if (!!check.loggedIn !== !!res.loggedIn || !!check.loginExpired !== !!res.loginExpired) {
+          if (notifyParent || !!check.loggedIn !== !!res.loggedIn || !!check.loginExpired !== !!res.loginExpired) {
             onStatusChangedRef.current?.()
           }
         } catch {
+          if (notifyParent) onStatusChangedRef.current?.()
           // 静默实时检测失败时保留已存储的登录状态
         }
+      } else if (notifyParent) {
+        onStatusChangedRef.current?.()
       }
-      onStatusChangedRef.current?.()
     } catch (err: any) {
-      onToast(err.message || t('source.loadLoginUiFailed', '获取登录界面失败'), 'error')
+      onToastRef.current(err.message || translate('source.loadLoginUiFailed', '获取登录界面失败'), 'error')
     } finally {
       setLoading(false)
     }
-  }, [sourceId, onToast, t])
+  }, [sourceId])
 
+  const onlineImport = useOnlineImport({ onToast: (msg, type) => onToastRef.current(msg, type), onImported: () => { void loadLoginUi() } })
+
+  /** 每次打开弹窗最多自动加载/检测一次，依赖只允许是原始类型 sourceId。 */
+  const autoLoadedSourceIdRef = useRef<string | null>(null)
+  const loadLoginUiRef = useRef(loadLoginUi)
+  loadLoginUiRef.current = loadLoginUi
   useEffect(() => {
-    loadLoginUi()
-  }, [loadLoginUi])
+    if (autoLoadedSourceIdRef.current === sourceId) return
+    autoLoadedSourceIdRef.current = sourceId
+    void loadLoginUiRef.current()
+  }, [sourceId])
 
   /** 用户手动打开内置浏览器（不带触发动作），入口地址交给书源配置决定 */
   const openBuiltInBrowser = useCallback(() => {
@@ -155,7 +168,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
         setFormData(prev => ({ ...prev, ...res.updatedLoginInfo }))
       }
       if (res.reRenderUi) {
-        await loadLoginUi()
+        await loadLoginUi(true)
       }
     } catch (err: any) {
       onToast(err.message || t('source.executeActionFailed', '执行操作失败'), 'error')
@@ -190,7 +203,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
         setFormData(prev => ({ ...prev, ...res.updatedLoginInfo }))
       }
       if (res.reRenderUi) {
-        await loadLoginUi()
+        await loadLoginUi(true)
       }
     } catch (err: any) {
       onToast(err.message || t('source.saveOrLoginFailed', '保存或登录失败'), 'error')
@@ -217,7 +230,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
       await api.saveSourceLoginHeader(sourceId, headerEditText.trim())
       onToast(t('source.loginHeaderUpdatedSuccess', '登录头已成功更新并保存'), 'success')
       setHeaderEditOpen(false)
-      await loadLoginUi()
+      await loadLoginUi(true)
     } catch (err: any) {
       onToast(err.message || t('source.saveLoginHeaderFailed', '保存登录头失败'), 'error')
     } finally {
@@ -236,7 +249,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
       onToast(t('source.cookieSavedSuccess', 'Cookie 已成功保存并关联到书源'), 'success')
       setCookieModalOpen(false)
       setCookieInputText('')
-      await loadLoginUi()
+      await loadLoginUi(true)
     } catch (err: any) {
       onToast(err.message || t('source.saveCookieFailed', '保存 Cookie 失败'), 'error')
     } finally {
@@ -250,7 +263,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
       await api.clearSourceLoginHeader(sourceId)
       onToast(t('source.loginHeaderDeleted', '登录头已删除'), 'success')
       setMenuOpen(false)
-      loadLoginUi()
+      void loadLoginUi(true)
     } catch (err: any) {
       onToast(err.message || t('source.deleteLoginHeaderFailed', '删除登录头失败'), 'error')
     }
@@ -273,7 +286,9 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
       setCheckingLogin(true)
       const res = await api.checkSourceLogin(sourceId)
       setLiveCheck(res)
-      onStatusChangedRef.current?.()
+      if (!!res.loggedIn !== !!uiResponse?.loggedIn || !!res.loginExpired !== !!uiResponse?.loginExpired) {
+        onStatusChangedRef.current?.()
+      }
       if (res.loggedIn) {
         onToast(res.message || t('source.loginCheckOkToast', '登录态有效'), 'success')
       } else if (uiResponse?.loggedIn || res.loginExpired) {
@@ -295,7 +310,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
       setFormData({})
       setLiveCheck(null)
       onToast(t('source.loginStateCleared', '登录态已清除'), 'success')
-      await loadLoginUi()
+      await loadLoginUi(true)
     } catch (err: any) {
       onToast(err.message || t('source.clearLoginStateFailed', '清除登录态失败'), 'error')
     }
@@ -783,7 +798,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
               void loadLoginUi()
             }}
             onLoggedIn={async () => {
-              await loadLoginUi()
+              await loadLoginUi(true)
               // 内置浏览器登录成功后，带着已落库的 Cookie 重跑当初触发浏览器的动作，
               // 让书源的 login()/fq_login() 等 JS 能真正完成登录校验。
               const pending = pendingBrowserActionRef.current
