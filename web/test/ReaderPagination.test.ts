@@ -293,13 +293,13 @@ test('ReaderPagination - Math: Page progress calculation and restoration mapping
 })
 
 test('ReaderPagination - Fonts: getReaderFontFamily returns font stacks with fallbacks', () => {
-  assert.match(getReaderFontFamily('song'), /Songti/i)
+  assert.match(getReaderFontFamily('song'), /LXGW WenKai/i)
   assert.match(getReaderFontFamily('hei'), /PingFang/i)
   assert.match(getReaderFontFamily('kai'), /Kaiti/i)
   assert.match(getReaderFontFamily('fangsong'), /FangSong/i)
   assert.match(getReaderFontFamily('system'), /Segoe UI/i)
   // Fallback to song
-  assert.match(getReaderFontFamily('unknown' as any), /Songti/i)
+  assert.match(getReaderFontFamily('unknown' as any), /LXGW WenKai/i)
 })
 
 test('ReaderPagination - Persistence: loadReaderSettings and saveReaderSettings with localStorage', () => {
