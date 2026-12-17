@@ -3,12 +3,12 @@
 
   # Legado Server Rust
 
-  **Rust 重写的高性能 Legado 阅读服务端 · 36 MiB 单二进制 · 空闲 14 MB 内存 · 现代 React 19 沉浸式阅读器**
+  **Rust 重写的高性能 Legado 阅读服务端 · 42 MiB 单二进制 · 空闲 14 MB 内存 · 现代 React 19 沉浸式阅读器**
 
   [![Rust](https://img.shields.io/badge/Rust-1.85%2B%20%C2%B7%20Edition%202024-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org/)
   [![Idle RSS](https://img.shields.io/badge/Idle%20RSS-14%20MB-2ea44f)](#实测性能rust-vs-jvm)
-  [![Cold Start](https://img.shields.io/badge/Cold%20Start-0.23%20s-0f766e)](#实测性能rust-vs-jvm)
-  [![Single Binary](https://img.shields.io/badge/Single%20Binary-36%20MiB-0f766e)](#实测性能rust-vs-jvm)
+  [![Cold Start](https://img.shields.io/badge/Cold%20Start-0.25%20s-0f766e)](#实测性能rust-vs-jvm)
+  [![Single Binary](https://img.shields.io/badge/Single%20Binary-42%20MiB-0f766e)](#实测性能rust-vs-jvm)
   [![React](https://img.shields.io/badge/React-19.1-61DAFB?logo=react&logoColor=black)](https://react.dev/)
   [![SQLite](https://img.shields.io/badge/SQLite-WAL%20Drop--in-003B57?logo=sqlite&logoColor=white)](#零迁移接管上游数据)
   [![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](./LICENSE)
@@ -20,10 +20,10 @@
 
 ---
 
-**legado-server-rs** 是 [lukelzlz/legado-server](https://github.com/lukelzlz/legado-server)（Kotlin / Ktor）的完整 Rust 重写。它把整套阅读服务端——React 19 Web UI、Kindle `/simple/` 墨水屏界面与中文字体——全部编译进**一个 35.9 MiB 的单二进制**里：
+**legado-server-rs** 是 [lukelzlz/legado-server](https://github.com/lukelzlz/legado-server)（Kotlin / Ktor）的完整 Rust 重写。它把整套阅读服务端——React 19 Web UI、Kindle `/simple/` 墨水屏界面与中文字体——全部编译进**一个 41.8 MiB 的单二进制**里：
 
-- **内存只有 JVM 的 1/9.6**：空库空闲 **14.4 MB RSS / 9.1 MB PSS**（上游 JVM 空库即 138.3 MB RSS / 135.6 MB PSS）。
-- **冷启动 0.23 s**：从执行到 `/healthz` 就绪；无需等待 JVM、Ktor 与类加载。
+- **内存只有 JVM 的 1/9.7**：空库空闲 **14.3 MB RSS / 8.9 MB PSS**（上游 JVM 空库即 138.3 MB RSS / 135.6 MB PSS）。
+- **冷启动 0.25 s**：从执行到 `/healthz` 就绪；无需等待 JVM、Ktor 与类加载。
 - **阅读体验全面升级**：在复用上游 React 19 前端的基础上，补齐双栏平移分页、跨章滑入过渡、简繁实时转换、自托管霞鹜文楷开源字体、紧凑可调书架栅格与三套主题。
 - **零迁移接管**：23 张 SQLite 表、26 条索引、WAL 布局以及 REST / WebSocket / WebDAV Class 1/2 协议与上游对齐，指向原数据目录即可直接启动。
 
@@ -62,15 +62,15 @@
 
 | 指标 | `legado-server-rs` (Rust) | 上游 `lukelzlz/legado-server` v0.2.1 (Kotlin / JVM) |
 | :--- | :--- | :--- |
-| **运行形态** | 单一 **35.9 MiB** 可执行文件（内嵌 Web UI、`/simple/` 与字体） | 38.3 MiB Fat JAR + Java 17 运行时；官方 GHCR 镜像压缩层合计 **127.4 MiB**（10 层） |
-| **空库空闲内存** | **14.4 MB RSS / 9.1 MB PSS** | **138.3 MB RSS / 135.6 MB PSS**（HWM 161.2 MB） |
-| **冷启动至可用** | **0.23 s**（exec → `/healthz`，含首次配置生成） | **1.52 s**（exec → `/healthz`；Ktor 日志 `Application started in 1.15 seconds`） |
+| **运行形态** | 单一 **41.8 MiB** 可执行文件（内嵌 Web UI、`/simple/` 与字体） | 38.3 MiB Fat JAR + Java 17 运行时；官方 GHCR 镜像压缩层合计 **127.4 MiB**（10 层） |
+| **空库空闲内存** | **14.3 MB RSS / 8.9 MB PSS** | **138.3 MB RSS / 135.6 MB PSS**（HWM 161.2 MB） |
+| **冷启动至可用** | **0.25 s**（exec → `/healthz`，含首次配置生成） | **1.52 s**（exec → `/healthz`；Ktor 日志 `Application started in 1.15 seconds`） |
 | **空闲线程数** | **8** | 47 |
 | **JS 规则沙箱** | QuickJS (`rquickjs`)：**64 MiB 硬内存上限 + 15 s 超时** | Rhino on JVM：无同等单上下文硬上限 |
 | **运行时依赖** | 无 JVM；单文件即跑 | 需要 Java 17 JRE |
 | **升级 / 交付** | `rust-embed` 全量嵌入，替换一个文件即完成升级 | 前端资源 + JAR + JRE 分层分发 |
 
-**换算**：空载 RSS 为上游的 **1/9.6**（PSS **1/15.0**，内存降低约 **90%**），冷启动快 **6.7×**，二进制体积仅为上游 GHCR 镜像压缩层的 **1/3.5**。
+**换算**：空载 RSS 为上游的 **1/9.7**（PSS **1/15.2**，内存降低约 **90%**），冷启动快 **6.0×**，二进制体积仅为上游 GHCR 镜像压缩层的 **1/3.0**。
 
 > **测量口径（2026-12-18，全部为实测值，非估算）**
 > - **Rust 空库**：`legado-server-rs 0.2.0`，Linux x86_64，全新空数据目录，启动就绪后读取 `/proc/<pid>/status` 与 `/proc/<pid>/smaps_rollup`。
@@ -94,8 +94,8 @@
 - **移动端**：单栏分页 + 底部章节滑块、快捷导航（目录 / 朗读 / 书签 / 阅读设置）与沉浸式自动显隐工具栏。
 
 **🔤 排版、字体与简繁转换**
-- **自托管开源阅读字体**：阅读器采用 **霞鹜文楷（LXGW WenKai，SIL OFL-1.1）**，以 `woff2` + `unicode-range` 分片自托管打包进前端，离线可用、无第三方字体请求；界面另配自托管无衬线 Web 字体，字体预设通过 `--app-font-family` 同步到全站界面。
-- **五档字体预设**：霞鹜文楷（OFL 开源）、无衬线黑体、楷体、仿宋、系统字体；字号、行高、字距、段距、左右边距、版心宽度均可独立调节。
+- **自托管开源阅读字体**：阅读器内置 **霞鹜文楷（LXGW WenKai，SIL OFL-1.1）**，以 `woff2` + `unicode-range` 分片自托管打包进前端，离线可用、无第三方字体请求；界面另配自托管无衬线 Web 字体，字体预设通过 `--app-font-family` 同步到全站界面。
+- **六档字体预设**：霞鹜文楷（OFL 开源）、无衬线黑体、楷体、仿宋、宋体、系统字体；字号、行高、字距、段距、左右边距、版心宽度均可独立调节。
 - **简繁实时转换**：基于 `opencc-js` 的 关闭 / 繁转简 / 简转繁 三档开关，只影响显示，不改动书架与数据库中的原文。
 
 **📚 书架与全局体验**
@@ -112,7 +112,7 @@
 
 | 模块 | 实现要点 |
 | :--- | :--- |
-| **单二进制交付** | `axum` 0.8 + `tokio` + `rusqlite`（bundled）+ `rquickjs` + `rust-embed`；前端、`/simple/` 页面、字体与静态资源全部内嵌。`opt-level="z"` + LTO + strip + panic=abort，产物约 36 MiB。 |
+| **单二进制交付** | `axum` 0.8 + `tokio` + `rusqlite`（bundled）+ `rquickjs` + `rust-embed`；前端、`/simple/` 页面、字体与静态资源全部内嵌。`opt-level="z"` + LTO + strip + panic=abort，产物约 42 MiB。 |
 | **数据与协议兼容** | 100% 兼容上游 SQLite WAL 结构：23 张表、26 条索引、启动自动列迁移与 v3 缓存目录迁移；REST API、WebSocket 流式接口与 WebDAV Class 1/2 全量对齐。 |
 | **规则解析引擎** | `@css:`、Legado `@` 链式选择器、JsonPath、`##regex##repl`、`{{...}}`、`@js:` / `<js>`、`mainJs`、`||` / `&&` 组合与 `@css+@js` DOM 桥；QuickJS 沙箱 **64 MiB 硬上限 + 15 s 超时**，sloppy mode 对齐 Android Rhino 语义。 |
 | **本地书解析** | TXT（UTF-8 / UTF-16 / GB18030 自动探测、正则分章、4000 字兜底分页）与 EPUB（OPF / NCX / EPUB3 Nav / Spine、四级封面提取与 SVG 兜底）；本地全文搜索覆盖书架 / 目录 / 正文片段。 |
@@ -134,7 +134,7 @@ flowchart LR
         DAVClient["WebDAV / Legado App"]
     end
 
-    subgraph Binary["legado-server-rs · 单一 36 MiB 二进制"]
+    subgraph Binary["legado-server-rs · 单一 42 MiB 二进制"]
         Router["Axum 0.8 · REST / WebSocket / SSE"]
         Auth["PBKDF2-SHA256 600k · CSRF · SameSite"]
         Engine["Legado 规则引擎 + QuickJS 沙箱<br/>64 MiB 上限 · 15 s 超时"]

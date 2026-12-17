@@ -95,7 +95,7 @@ export default defineConfig({
       },
       workbox: {
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
-        globIgnores: ['**/lxgwwenkai-*.woff2', '**/noto-sans-sc-*.woff', '**/noto-sans-sc-*.woff2'],
+        globIgnores: ['**/lxgwwenkai-*.woff2', '**/noto-serif-sc-*.woff', '**/noto-serif-sc-*.woff2', '**/noto-sans-sc-*.woff', '**/noto-sans-sc-*.woff2'],
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,ttf}'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [
