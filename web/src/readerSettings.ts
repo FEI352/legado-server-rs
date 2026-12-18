@@ -1,5 +1,5 @@
 export type ReaderTheme = 'light' | 'paper' | 'dark'
-export type ReaderFont = 'song' | 'wenkai' | 'hei' | 'kai' | 'fangsong' | 'system'
+export type ReaderFont = 'song' | 'hei' | 'kai' | 'fangsong' | 'system'
 export type ReaderPageMode = 'scroll' | 'paginate'
 export type ReaderColumnMode = 'auto' | 'single' | 'double'
 export type ReaderScriptConvertMode = 'off' | 't2s' | 's2t'
@@ -69,7 +69,7 @@ export function scrollPosition(scrollTop: number, scrollHeight: number, clientHe
 }
 
 export function parseReaderFont(font: unknown): ReaderFont {
-  if (font === 'wenkai' || font === 'hei' || font === 'kai' || font === 'fangsong' || font === 'system') return font
+  if (font === 'hei' || font === 'kai' || font === 'fangsong' || font === 'system') return font
   return 'song'
 }
 
@@ -165,8 +165,7 @@ export function loadReaderSettings(): ReaderSettings {
 }
 
 export const readerFontFamilies: Record<ReaderFont, string> = {
-  song: '"Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", "SimSun", "NSimSun", "Songti", STSongti, serif',
-  wenkai: '"LXGW WenKai", "LXGW WenKai Screen", "Kaiti SC", "STKaiti", "KaiTi", "SimKai", "KaiTi_GB2312", "STKaiti-SC-Regular", "BiauKai", "DFKai-SB", 楷体, 楷体_GB2312, serif',
+  song: '"LXGW WenKai", "LXGW WenKai Screen", "Kaiti SC", "STKaiti", "KaiTi", "SimKai", "KaiTi_GB2312", "STKaiti-SC-Regular", "BiauKai", "DFKai-SB", 楷体, 楷体_GB2312, serif',
   hei: '"Noto Sans SC", "Source Han Sans SC", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", "WenQuanYi Micro Hei", "Heiti SC", sans-serif',
   kai: '"Kaiti SC", "STKaiti", "KaiTi", "SimKai", "KaiTi_GB2312", "STKaiti-SC-Regular", "BiauKai", "DFKai-SB", 楷体, 楷体_GB2312, serif',
   fangsong: '"FangSong", "STFangsong", "FangSong_GB2312", "STFangsong-SC-Regular", "SimFang", 仿宋, 仿宋_GB2312, serif',
@@ -192,4 +191,3 @@ export function applyAppFontFamily(font: ReaderFont): void {
 export function saveReaderSettings(settings: ReaderSettings): void {
   window.localStorage.setItem(storageKey, JSON.stringify(settings))
 }
-

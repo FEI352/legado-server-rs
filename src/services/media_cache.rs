@@ -825,7 +825,7 @@ fn effective_cache_span(req: &CachedBookRequest) -> (usize, usize) {
     } else if let Some(cnt) = req.count {
         start.saturating_add(cnt.max(0) as usize)
     } else {
-        start.saturating_add(30)
+        start.saturating_add(5)
     };
     (start, end)
 }
@@ -950,20 +950,13 @@ impl BookCacheService {
         };
         let total_chapters = chapters.len() as i32;
         let start = req.start_index.unwrap_or(0).max(0) as usize;
-        // 自动缓存（上架/调度器，count=None 且 end_index=None）默认只预取 30 章，WAF 源只预取 5 章；
-        // 用户手动“全本缓存”由接口层归一化为显式范围，不受此上限影响。
+        // 自动缓存（上架/调度器，count=None 且 end_index=None）默认只预取 5 章，
+        // 避免对正版站点造成突发请求触发反爬；用户手动“全本缓存”由接口层归一化为显式范围，不受此上限影响。
         let effective_count = req.count.or_else(|| {
             if req.end_index.is_some() {
                 None
             } else {
-                let is_wv = self
-                    .db
-                    .get_source(&req.source_id)
-                    .ok()
-                    .flatten()
-                    .map(|s| self.runner.is_webview_source(&req.source_id, &s.json))
-                    .unwrap_or(false);
-                Some(if is_wv { 5 } else { 30 })
+                Some(5)
             }
         });
         let end_exc = if let Some(ei) = req.end_index {
@@ -1681,5 +1674,29 @@ impl AutoCacheScheduler {
                 let _ = this.tick(false).await;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(start: Option<i32>, end: Option<i32>, count: Option<i32>) -> CachedBookRequest {
+        CachedBookRequest {
+            source_id: "test".into(),
+            book_url: "test://book".into(),
+            toc_url: "test://toc".into(),
+            start_index: start,
+            end_index: end,
+            count,
+        }
+    }
+
+    #[test]
+    fn effective_cache_span_defaults_to_five_chapters() {
+        assert_eq!(effective_cache_span(&req(None, None, None)), (0, 5));
+        assert_eq!(effective_cache_span(&req(Some(10), None, None)), (10, 15));
+        assert_eq!(effective_cache_span(&req(None, None, Some(3))), (0, 3));
+        assert_eq!(effective_cache_span(&req(None, Some(9), None)), (0, 10));
     }
 }

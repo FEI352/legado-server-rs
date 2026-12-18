@@ -140,16 +140,13 @@ async fn save_bookshelf(State(st): State<AppState>, headers: HeaderMap, Json(req
         Err(e) => return api_error_raw(StatusCode::BAD_REQUEST, "invalid_bookshelf", e.to_string()),
     };
     if item.book_kind == "novel" && !BookKind::is_local_ref(Some(&item.source_id), Some(&item.book_url)) {
-        let is_wv = st.db.get_source(&item.source_id).ok().flatten()
-            .map(|s| st.runner.is_webview_source(&item.source_id, &s.json))
-            .unwrap_or(false);
         st.book_cache.enqueue(CachedBookRequest {
             source_id: item.source_id.clone(),
             book_url: item.book_url.clone(),
             toc_url: item.toc_url.clone(),
             start_index: None,
             end_index: None,
-            count: if is_wv { Some(5) } else { Some(30) },
+            count: Some(5),
         });
     }
     if item.cover_key.is_none() && item.cover_url.is_some() {
@@ -254,7 +251,7 @@ async fn enqueue_book_cache(State(st): State<AppState>, headers: HeaderMap, Json
         }
         _ => {
             // 手动缓存入口未指定范围（全本缓存 / 书架卡片“缓存全本”）必须覆盖整本，
-            // 不能落进 run_book_cache 的自动预取默认 30/5 章上限。
+            // 不能落进 run_book_cache 的自动预取默认 5 章上限。
             let end_index = req.end_index;
             let count = match (req.count, end_index) {
                 (Some(c), _) => Some(c),

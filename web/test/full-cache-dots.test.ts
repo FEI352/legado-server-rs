@@ -8,14 +8,14 @@ import { fileURLToPath } from 'node:url'
  * 「全本缓存」漏章与圆点/失败可见性回归（2026-12-16 用户截图：155 章书第 51–60 章无绿点）。
  *
  * 根因：前端 all 模式只传 startIndex=0，不传 endIndex/count；后端 run_book_cache 把
- * 「count=None 且 end_index=None」当成自动预取的 30/5 章上限，于是全本缓存只覆盖前 30 章，
+ * 「count=None 且 end_index=None」当成自动预取的 5 章上限，于是全本缓存只覆盖前 5 章，
  * 且已缓存时 todo 为空直接 finish(ready)，中途/范围外缺章完全不可见。
  *
  * 本套件锁定修复契约：
  * 1) 前端 all 模式显式传整本范围；后端接口层把无范围请求归一化为整本（2000 章上限）。
  * 2) 手动请求并发到达时不静默丢弃，合并为更宽范围（pending queue）。
  * 3) 试读/登录墙旧缓存被清掉重抓；完成时按请求范围内的真实缓存表复核缺章并置 failed。
- * 4) 进度/状态记录总章数与请求范围（range 列迁移），重启续跑保留原范围而不是退回 30 章。
+ * 4) 进度/状态记录总章数与请求范围（range 列迁移），重启续跑保留原范围而不是退回 5 章。
  * 5) 目录圆点继续取 `/api/bookshelf/cached-chapters` 的真实缓存表，阅读器抽屉可见 failed 错误。
  */
 
@@ -33,7 +33,7 @@ test('full cache - ReaderScreen all mode sends explicit full-book endIndex', () 
   assert.ok(
     reader.includes("mode === 'all'") &&
       reader.includes('e = Math.max(0, currentBook.chapters.length - 1)'),
-    'all 模式必须显式传 endIndex=最后一章，否则后端会按自动预取默认 30 章截断',
+    'all 模式必须显式传 endIndex=最后一章，否则后端会按自动预取默认 5 章截断',
   )
 })
 
