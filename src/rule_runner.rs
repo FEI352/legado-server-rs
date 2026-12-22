@@ -1201,8 +1201,8 @@ pub struct RuleRunner {
 impl RuleRunner {
     pub fn new(db: Database, default_headers: Vec<(String, String)>) -> Self {
         let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20))
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(90))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("reqwest client");

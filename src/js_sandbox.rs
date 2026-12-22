@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const JS_MEM_LIMIT_BYTES: usize = 64 * 1024 * 1024;
-const JS_TIMEOUT_MS: u64 = 15_000;
+const JS_TIMEOUT_MS: u64 = 120_000;
 const WEBVIEW_UA: &str = "Mozilla/5.0 (Linux; Android 13; Pixel 5 Build/TQ3A.230805.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36";
 
 static SESSION_STORE: Lazy<DashMap<String, String>> = Lazy::new(DashMap::new);
