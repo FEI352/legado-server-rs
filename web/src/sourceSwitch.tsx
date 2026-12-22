@@ -103,7 +103,7 @@ export function SourceSwitchModal({
 
     try {
       const details = await api.details(candidate.result.sourceId, candidate.result.bookUrl)
-      const chapters = await api.chapters(candidate.result.sourceId, details.tocUrl)
+      const chapters = await api.chapters(candidate.result.sourceId, candidate.result.bookUrl, undefined, { tocUrl: details.tocUrl })
       const latest = chapters.at(-1)?.title
       const best = matchBestChapter(chapters, currentChapterTitle, currentChapterIndex)
 
@@ -248,7 +248,7 @@ export function SourceSwitchModal({
 
       if (!chapters) {
         const details = await api.details(candidate.result.sourceId, candidate.result.bookUrl)
-        chapters = await api.chapters(candidate.result.sourceId, details.tocUrl)
+        chapters = await api.chapters(candidate.result.sourceId, candidate.result.bookUrl, undefined, { tocUrl: details.tocUrl })
         const best = matchBestChapter(chapters, currentChapterTitle, currentChapterIndex)
         targetIndex = best.index
       }

@@ -3,6 +3,9 @@ import {
   getOfflineChapter,
   putCachedChapters,
   getCachedChapters,
+  canonicalTocCacheKey,
+  canonicalTocUrl,
+  offlineChapterKey,
   saveShelfSnapshot,
   getShelfSnapshot,
   enqueueOfflineProgress,
@@ -39,6 +42,8 @@ export type ExploreCategory = { title: string; url?: string | null; subCategorie
 export type BookDetails = { sourceId: string; name: string; author?: string; intro?: string; coverUrl?: string; tocUrl: string; bookKind?: string; alternateSources?: SearchResult[]; variables?: Record<string, string> }
 export type Chapter = { index: number; title: string; url: string }
 export type ContentCacheOptions = { forceRefresh?: boolean; refresh?: boolean }
+export type ChapterListOptions = ContentCacheOptions & { tocUrl?: string | null }
+export type TocRefreshedEvent = { sourceId: string; tocUrl: string; chapters: Chapter[] }
 export type ReadingProgress = { sourceId: string; bookUrl: string; chapterUrl: string; chapterIndex: number; scrollPosition: number; updatedAt: number; positionMs?: number | null; bookKind?: string }
 /**
  * 一条书签（与备份包 `bookmark.json` 同构）。
@@ -688,14 +693,23 @@ async function readCachedChapterContent(sourceId: string, bookUrl: string, chapt
   return null
 }
 
-function writeCachedChapterContent(sourceId: string, bookUrl: string, chapterUrl: string, title: string | null, content: string): void {
+function writeCachedChapterContent(
+  sourceId: string,
+  bookUrl: string,
+  chapterUrl: string,
+  title: string | null,
+  content: string,
+  generation: number,
+): void {
   if (!isUsableChapterContent(content)) return
+  const key = offlineChapterKey(sourceId, bookUrl, chapterUrl)
+  if (contentGenerations.get(key) !== generation) return
   void putOfflineChapter(sourceId, bookUrl, chapterUrl, title, content).catch(() => undefined)
 }
 
-async function readCachedToc(sourceId: string, bookUrl: string): Promise<{ chapters: Chapter[]; updatedAt: number } | null> {
+async function readCachedToc(sourceId: string, bookUrl: string, tocUrl?: string | null): Promise<{ chapters: Chapter[]; updatedAt: number } | null> {
   try {
-    const cached = await getCachedChapters(sourceId, bookUrl)
+    const cached = await getCachedChapters(sourceId, bookUrl, tocUrl)
     if (cached && isValidChapterList(cached.chapters)) {
       return { chapters: cached.chapters, updatedAt: cached.updatedAt }
     }
@@ -705,52 +719,135 @@ async function readCachedToc(sourceId: string, bookUrl: string): Promise<{ chapt
   return null
 }
 
-async function writeCachedToc(sourceId: string, bookUrl: string, chapters: Chapter[]): Promise<void> {
-  if (!isValidChapterList(chapters)) return
+const tocGenerations = new Map<string, number>()
+const tocSyncInflight = new Map<string, Promise<void>>()
+const contentGenerations = new Map<string, number>()
+const tocRefreshedListeners = new Set<(event: TocRefreshedEvent) => void>()
+
+function currentTocGeneration(key: string): number {
+  return tocGenerations.get(key) ?? 0
+}
+
+function nextTocGeneration(key: string): number {
+  const next = currentTocGeneration(key) + 1
+  tocGenerations.set(key, next)
+  return next
+}
+
+function nextContentGeneration(key: string): number {
+  const next = (contentGenerations.get(key) ?? 0) + 1
+  contentGenerations.set(key, next)
+  return next
+}
+
+/**
+ * 订阅后台静默校验/显式刷新写回后的目录更新事件。
+ * 返回取消订阅函数；ReaderScreen 在卸载时调用。
+ */
+export function subscribeTocRefreshed(listener: (event: TocRefreshedEvent) => void): () => void {
+  tocRefreshedListeners.add(listener)
+  return () => {
+    tocRefreshedListeners.delete(listener)
+  }
+}
+
+function notifyTocRefreshed(event: TocRefreshedEvent): void {
+  for (const listener of Array.from(tocRefreshedListeners)) {
+    try { listener(event) } catch { /* listener 异常不得影响目录缓存链路 */ }
+  }
+}
+
+async function writeCachedToc(
+  sourceId: string,
+  bookUrl: string,
+  chapters: Chapter[],
+  tocUrl?: string | null,
+  expectedGeneration?: number,
+): Promise<boolean> {
+  if (!isValidChapterList(chapters)) return false
+  const key = canonicalTocCacheKey(sourceId, bookUrl, tocUrl)
+  if (expectedGeneration !== undefined && currentTocGeneration(key) !== expectedGeneration) return false
   try {
-    await putCachedChapters(sourceId, bookUrl, chapters)
+    await putCachedChapters(sourceId, bookUrl, chapters, Date.now(), tocUrl)
+    return true
   } catch {
     // 本地写失败不影响本次返回
+    return false
   }
 }
 
-async function syncStaleChaptersFromCloud(sourceId: string, bookUrl: string): Promise<void> {
-  try {
-    const latest = await request<Chapter[]>('/api/books/chapters', {
-      method: 'POST',
-      body: JSON.stringify({ sourceId, bookUrl }),
-    })
-    await writeCachedToc(sourceId, bookUrl, latest)
-  } catch {
-    // 后台静默校验失败：保留旧本地目录，不打断阅读
-  }
+function syncStaleChaptersFromCloud(
+  sourceId: string,
+  bookUrl: string,
+  tocUrl?: string | null,
+  expectedGeneration?: number,
+): Promise<void> {
+  const key = canonicalTocCacheKey(sourceId, bookUrl, tocUrl)
+  const existing = tocSyncInflight.get(key)
+  if (existing) return existing
+  const expected = expectedGeneration ?? currentTocGeneration(key)
+  const canonicalUrl = canonicalTocUrl(bookUrl, tocUrl)
+  let task!: Promise<void>
+  task = (async () => {
+    try {
+      if (!canonicalUrl || currentTocGeneration(key) !== expected) return
+      const latest = await request<Chapter[]>('/api/books/chapters', {
+        method: 'POST',
+        body: JSON.stringify({ sourceId, bookUrl: canonicalUrl }),
+      })
+      if (!isValidChapterList(latest)) return
+      if (currentTocGeneration(key) !== expected) return
+      const wrote = await writeCachedToc(sourceId, bookUrl, latest, tocUrl, expected)
+      if (wrote) notifyTocRefreshed({ sourceId, tocUrl: canonicalUrl, chapters: latest })
+    } catch {
+      // 后台静默校验失败：保留旧本地目录，不打断阅读
+    }
+  })().finally(() => {
+    if (tocSyncInflight.get(key) === task) tocSyncInflight.delete(key)
+  })
+  tocSyncInflight.set(key, task)
+  return task
 }
 
-async function fetchChaptersLocalFirst(sourceId: string, bookUrl: string, signal?: AbortSignal): Promise<Chapter[]> {
-  const cached = await readCachedToc(sourceId, bookUrl)
+async function fetchChaptersLocalFirst(sourceId: string, bookUrl: string, signal?: AbortSignal, tocUrl?: string | null): Promise<Chapter[]> {
+  const canonicalUrl = canonicalTocUrl(bookUrl, tocUrl)
+  const key = canonicalTocCacheKey(sourceId, bookUrl, tocUrl)
+  const cached = await readCachedToc(sourceId, bookUrl, tocUrl)
   if (cached) {
     if (Date.now() - cached.updatedAt > TOC_CACHE_TTL_MS) {
       // 先返回本地缓存秒开，再让过期目录在后台静默向云端校验并写回
-      setTimeout(() => { void syncStaleChaptersFromCloud(sourceId, bookUrl) }, 0)
+      const expectedGeneration = currentTocGeneration(key)
+      setTimeout(() => {
+        void syncStaleChaptersFromCloud(sourceId, bookUrl, tocUrl, expectedGeneration)
+      }, 0)
     }
     return cached.chapters
   }
+  const generation = nextTocGeneration(key)
   const latest = await request<Chapter[]>('/api/books/chapters', {
     method: 'POST',
-    body: JSON.stringify({ sourceId, bookUrl }),
+    body: JSON.stringify({ sourceId, bookUrl: canonicalUrl }),
     signal,
   })
-  await writeCachedToc(sourceId, bookUrl, latest)
+  if (currentTocGeneration(key) === generation) {
+    await writeCachedToc(sourceId, bookUrl, latest, tocUrl, generation)
+  }
   return latest
 }
 
-async function refreshChaptersFromCloud(sourceId: string, bookUrl: string): Promise<Chapter[]> {
+async function refreshChaptersFromCloud(sourceId: string, bookUrl: string, tocUrl?: string | null): Promise<Chapter[]> {
+  const canonicalUrl = canonicalTocUrl(bookUrl, tocUrl)
+  const key = canonicalTocCacheKey(sourceId, bookUrl, tocUrl)
+  const generation = nextTocGeneration(key)
   const latest = await request<Chapter[]>('/api/books/chapters', {
     method: 'POST',
     cache: 'no-store',
-    body: JSON.stringify({ sourceId, bookUrl, refresh: true }),
+    body: JSON.stringify({ sourceId, bookUrl: canonicalUrl, refresh: true }),
   })
-  await writeCachedToc(sourceId, bookUrl, latest)
+  if (currentTocGeneration(key) === generation) {
+    const wrote = await writeCachedToc(sourceId, bookUrl, latest, tocUrl, generation)
+    if (wrote) notifyTocRefreshed({ sourceId, tocUrl: canonicalUrl, chapters: latest })
+  }
   return latest
 }
 
@@ -908,12 +1005,12 @@ export const api = {
     request<LocalSearchResponse>('/api/search/local', { method: 'POST', body: JSON.stringify(payload), signal }),
   details: (sourceId: string, bookUrl: string, signal?: AbortSignal) => request<BookDetails>('/api/books/details', { method: 'POST', body: JSON.stringify({ sourceId, bookUrl }), signal }),
   /** 非强刷优先读本地 IndexedDB 目录秒开；过期后后台静默向云端校验并写回。 */
-  chapters: (sourceId: string, bookUrl: string, signal?: AbortSignal, options?: ContentCacheOptions) =>
+  chapters: (sourceId: string, bookUrl: string, signal?: AbortSignal, options?: ChapterListOptions) =>
     options?.refresh || options?.forceRefresh
-      ? refreshChaptersFromCloud(sourceId, bookUrl)
-      : fetchChaptersLocalFirst(sourceId, bookUrl, signal),
+      ? refreshChaptersFromCloud(sourceId, bookUrl, options?.tocUrl)
+      : fetchChaptersLocalFirst(sourceId, bookUrl, signal, options?.tocUrl),
   /** 强制刷新章节列表：跳过服务端目录缓存直接回源，成功后原子更新目录与章节索引。 */
-  refreshChapters: (sourceId: string, bookUrl: string) => refreshChaptersFromCloud(sourceId, bookUrl),
+  refreshChapters: (sourceId: string, bookUrl: string, tocUrl?: string | null) => refreshChaptersFromCloud(sourceId, bookUrl, tocUrl),
   /**
    * 漫画章节图片清单（方案 E · P1）。
    * 返回**服务端 key + 状态 + 宽高**；图片本身走 `imageUrl(key)`。
@@ -1044,10 +1141,12 @@ export const api = {
         return { title: cached.title ?? undefined, content: cached.content }
       }
     }
+    const cacheKey = bookUrl ? offlineChapterKey(sourceId, bookUrl, chapterUrl) : null
     try {
+      const generation = cacheKey ? nextContentGeneration(cacheKey) : null
       const res = await request<{ title?: string; content: string }>('/api/books/content', { method: 'POST', body: JSON.stringify({ sourceId, chapterUrl, bookUrl }), signal })
-      if (bookUrl && isUsableChapterContent(res?.content)) {
-        writeCachedChapterContent(sourceId, bookUrl, chapterUrl, res.title || null, res.content)
+      if (bookUrl && cacheKey && generation !== null && isUsableChapterContent(res?.content)) {
+        writeCachedChapterContent(sourceId, bookUrl, chapterUrl, res.title || null, res.content, generation)
       }
       return res
     } catch (err) {

@@ -159,7 +159,7 @@ export const loadSourceBook = async (result: SearchResult, alternateSources?: Se
     alternateSources: alternateSources?.filter(s => s.sourceId !== result.sourceId || s.bookUrl !== result.bookUrl),
   }
   const [chapters, progress] = await Promise.all([
-    api.chapters(safeDetails.sourceId, safeDetails.tocUrl),
+    api.chapters(safeDetails.sourceId, result.bookUrl, undefined, { tocUrl: safeDetails.tocUrl }),
     api.progress(safeDetails.sourceId, result.bookUrl),
   ])
   return { details: safeDetails, bookUrl: result.bookUrl, chapters, progress, bookKind }

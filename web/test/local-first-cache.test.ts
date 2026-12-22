@@ -1,95 +1,243 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { api } from '../src/api'
+import {
+  api,
+  subscribeTocRefreshed,
+  type TocRefreshedEvent,
+} from '../src/api'
 import {
   putOfflineChapter,
   getOfflineChapter,
   putCachedChapters,
   getCachedChapters,
+  clearOfflineBook,
+  clearAllOffline,
+  closeOfflineDb,
+  offlineChapterKey,
+  canonicalTocCacheKey,
 } from '../src/offlineStorage'
 
 /**
  * 本地优先阅读缓存回归测试。
  *
- * 优先复用 run-all 中 offline-pwa.test.ts 已安装的 IndexedDB mock；单文件运行时补一个最小 mock。
+ * 每个用例使用独立的可编程 IndexedDB mock，覆盖：
+ * - P1-1 多标签 blocked 超时降级、versionchange 主动让路、事务完成/清理 tocs
+ * - P1-2 后台同步 generation 守卫与 in-flight 去重
+ * - P1-3 后台同步写回后的订阅回调与退订
+ * - P1-4 bookUrl/tocUrl 统一到服务端 book_toc_cache 的 toc key
+ * - P1-5 正文强刷覆盖与慢旧响应不覆写新结果
  */
-function ensureIndexedDB() {
-  if (typeof (globalThis as any).indexedDB !== 'undefined') return
+
+type MockOpenBehavior = { blockedFirstOpen?: boolean }
+
+function createMockIDB(options?: MockOpenBehavior) {
+  const data = new Map<string, Map<string, any>>()
+  data.set('chapters', new Map())
+  data.set('tocs', new Map())
+  const openedDbs: any[] = []
+  let openCalls = 0
 
   class MockRequest {
     result: any = null
     error: any = null
     onsuccess: ((e: any) => void) | null = null
     onerror: ((e: any) => void) | null = null
+    onblocked: ((e: any) => void) | null = null
+    onupgradeneeded: ((e: any) => void) | null = null
   }
 
-  class MockStore {
-    data = new Map<string, any>()
-    name: string
-    constructor(name: string) {
-      this.name = name
+  class MockTransaction {
+    store: any = null
+    pending = 0
+    done = false
+    completeTimer: ReturnType<typeof setTimeout> | null = null
+    oncomplete: ((e: any) => void) | null = null
+    onerror: ((e: any) => void) | null = null
+    onabort: ((e: any) => void) | null = null
+    constructor(public storeName: string) {}
+    objectStore() {
+      return this.store
     }
-    put(value: any) {
-      const key = String(value?.key)
-      this.data.set(key, value)
+    track() {
+      this.pending += 1
+      if (this.completeTimer) {
+        clearTimeout(this.completeTimer)
+        this.completeTimer = null
+      }
+    }
+    release() {
+      this.pending = Math.max(0, this.pending - 1)
+      if (this.pending === 0) this.scheduleComplete()
+    }
+    scheduleComplete() {
+      if (this.completeTimer || this.done) return
+      this.completeTimer = setTimeout(() => {
+        this.completeTimer = null
+        if (!this.done && this.pending === 0) {
+          this.done = true
+          this.oncomplete?.({ target: this })
+        }
+      }, 0)
+    }
+    abort() {
+      if (this.done) return
+      this.done = true
+      this.onabort?.({ target: this })
+    }
+  }
+
+  function makeCursor(records: Array<{ value: any; primaryKey: any }>, req: MockRequest, tx: MockTransaction) {
+    let index = 0
+    const cursor = {
+      get value() { return records[index]?.value },
+      get primaryKey() { return records[index]?.primaryKey },
+      continue() {
+        index += 1
+        tx.track()
+        setTimeout(() => {
+          req.result = index < records.length ? cursor : null
+          req.onsuccess?.({ target: req })
+          tx.release()
+        }, 0)
+      },
+      delete() {
+        // clearOfflineBook 会收集 key 后统一 store.delete，这里无需实现 cursor.delete
+      },
+    }
+    return cursor
+  }
+
+  function makeObjectStore(storeName: string, tx: MockTransaction) {
+    const map = data.get(storeName)!
+    const openCursor = (range?: unknown) => {
       const req = new MockRequest()
-      req.result = key
-      setTimeout(() => req.onsuccess?.({ target: req }), 0)
+      const records = Array.from(map.values())
+        .filter(record => {
+          if (Array.isArray(range) && range.length === 2) {
+            return record?.sourceId === range[0] && record?.bookUrl === range[1]
+          }
+          return true
+        })
+        .map(record => ({
+          value: record,
+          primaryKey: record?.key ?? `${record?.sourceId}_${record?.bookUrl}_${record?.chapterUrl}`,
+        }))
+      tx.track()
+      setTimeout(() => {
+        req.result = records.length ? makeCursor(records, req, tx) : null
+        req.onsuccess?.({ target: req })
+        tx.release()
+      }, 0)
       return req
     }
-    get(key: any) {
-      const req = new MockRequest()
-      req.result = this.data.get(String(key))
-      setTimeout(() => req.onsuccess?.({ target: req }), 0)
-      return req
-    }
-    delete(key: any) {
-      this.data.delete(String(key))
-      const req = new MockRequest()
-      setTimeout(() => req.onsuccess?.({ target: req }), 0)
-      return req
-    }
-    clear() {
-      this.data.clear()
-      const req = new MockRequest()
-      setTimeout(() => req.onsuccess?.({ target: req }), 0)
-      return req
+    return {
+      put(value: any) {
+        const req = new MockRequest()
+        const key = String(value?.key)
+        map.set(key, value)
+        req.result = key
+        tx.track()
+        setTimeout(() => {
+          req.onsuccess?.({ target: req })
+          tx.release()
+        }, 0)
+        return req
+      },
+      get(key: any) {
+        const req = new MockRequest()
+        req.result = map.get(String(key))
+        tx.track()
+        setTimeout(() => {
+          req.onsuccess?.({ target: req })
+          tx.release()
+        }, 0)
+        return req
+      },
+      delete(key: any) {
+        const req = new MockRequest()
+        map.delete(String(key))
+        tx.track()
+        setTimeout(() => {
+          req.onsuccess?.({ target: req })
+          tx.release()
+        }, 0)
+        return req
+      },
+      clear() {
+        const req = new MockRequest()
+        map.clear()
+        tx.track()
+        setTimeout(() => {
+          req.onsuccess?.({ target: req })
+          tx.release()
+        }, 0)
+        return req
+      },
+      index(_name: string) {
+        return {
+          openCursor: (range?: unknown) => openCursor(range),
+          openKeyCursor: (range?: unknown) => openCursor(range),
+        }
+      },
+      openCursor,
     }
   }
 
   class MockDatabase {
-    stores = new Map<string, MockStore>()
+    closed = 0
+    onversionchange: ((e: any) => void) | null = null
     objectStoreNames = {
-      contains: (name: string) => this.stores.has(name),
+      contains: (name: string) => data.has(name),
     }
     createObjectStore(name: string) {
-      const store = new MockStore(name)
-      this.stores.set(name, store)
-      return store
+      if (!data.has(name)) data.set(name, new Map())
+      return {}
     }
     transaction(name: string) {
-      let store = this.stores.get(name)
-      if (!store) {
-        store = new MockStore(name)
-        this.stores.set(name, store)
-      }
-      return { objectStore: () => store }
+      if (!data.has(name)) data.set(name, new Map())
+      const tx = new MockTransaction(name)
+      tx.store = makeObjectStore(name, tx)
+      return tx
+    }
+    close() {
+      this.closed += 1
     }
   }
 
-  const db = new MockDatabase()
-  db.createObjectStore('chapters')
-  db.createObjectStore('tocs')
-  ;(globalThis as any).indexedDB = {
-    open: () => {
+  const factory = {
+    open(_name: string, _version?: number) {
+      openCalls += 1
       const req = new MockRequest()
+      if (options?.blockedFirstOpen && openCalls === 1) {
+        // 模拟另一个标签页占着旧连接，升级请求永远收不到 success
+        setTimeout(() => req.onblocked?.({ target: req }), 0)
+        return req
+      }
+      const db = new MockDatabase()
+      openedDbs.push(db)
       req.result = db
       setTimeout(() => req.onsuccess?.({ target: req }), 0)
       return req
     },
   }
+
+  return {
+    factory,
+    data,
+    openedDbs,
+    get openCalls() { return openCalls },
+  }
+}
+
+let activeMock: ReturnType<typeof createMockIDB> | null = null
+
+async function setupTestDb(options?: MockOpenBehavior) {
+  await closeOfflineDb()
+  activeMock = createMockIDB(options)
+  ;(globalThis as any).indexedDB = activeMock.factory
   ;(globalThis as any).IDBKeyRange = { only: (value: any) => value }
+  return activeMock
 }
 
 let uniqueSeq = 0
@@ -138,9 +286,14 @@ const tocB = [
   ...tocA,
   { index: 2, title: '第三章 云端新增', url: 'https://example.test/chapter/3' },
 ]
+const tocC = [
+  ...tocA,
+  { index: 2, title: '第三章 强刷新增', url: 'https://example.test/chapter/3b' },
+  { index: 3, title: '第四章 强刷新增', url: 'https://example.test/chapter/4b' },
+]
 
 test('local-first content - IndexedDB hit skips network', async () => {
-  ensureIndexedDB()
+  await setupTestDb()
   const sourceId = uniqueId('src')
   const bookUrl = uniqueId('book')
   const chapterUrl = uniqueId('ch')
@@ -160,7 +313,7 @@ test('local-first content - IndexedDB hit skips network', async () => {
 })
 
 test('local-first content - miss fetches cloud and writes back IndexedDB', async () => {
-  ensureIndexedDB()
+  await setupTestDb()
   const sourceId = uniqueId('src')
   const bookUrl = uniqueId('book')
   const chapterUrl = uniqueId('ch')
@@ -187,7 +340,7 @@ test('local-first content - miss fetches cloud and writes back IndexedDB', async
 })
 
 test('local-first content - force refresh bypasses cache and overwrites it', async () => {
-  ensureIndexedDB()
+  await setupTestDb()
   const sourceId = uniqueId('src')
   const bookUrl = uniqueId('book')
   const chapterUrl = uniqueId('ch')
@@ -214,7 +367,7 @@ test('local-first content - force refresh bypasses cache and overwrites it', asy
 })
 
 test('local-first content - preview wall and errors never pollute cache', async () => {
-  ensureIndexedDB()
+  await setupTestDb()
 
   // ① IndexedDB 里已有试读墙占位正文：必须视为未命中并回源
   {
@@ -272,8 +425,64 @@ test('local-first content - preview wall and errors never pollute cache', async 
   }
 })
 
+test('local-first content - slow old response cannot overwrite newer force refresh', async () => {
+  await setupTestDb()
+  const sourceId = uniqueId('src')
+  const bookUrl = uniqueId('book')
+  const chapterUrl = uniqueId('ch')
+  let resolveSlow: ((value: Response) => void) | null = null
+  let calls = 0
+  const fetchState = mockFetch(() => {
+    calls += 1
+    if (calls === 1) {
+      return new Promise<Response>(resolve => { resolveSlow = resolve })
+    }
+    return jsonResponse({ title: '新标题', content: '新强刷正文' })
+  })
+  try {
+    const slow = api.content(sourceId, chapterUrl, bookUrl)
+    await tick(20)
+    assert.equal(calls, 1)
+    const fresh = await api.content(sourceId, chapterUrl, bookUrl, undefined, { forceRefresh: true })
+    assert.equal(fresh.content, '新强刷正文')
+    await tick(20)
+    assert.equal((await getOfflineChapter(sourceId, bookUrl, chapterUrl))?.content, '新强刷正文')
+
+    resolveSlow!(jsonResponse({ title: '旧标题', content: '旧慢响应正文' }))
+    const slowRes = await slow
+    assert.equal(slowRes.content, '旧慢响应正文')
+    await tick(30)
+    const cached = await getOfflineChapter(sourceId, bookUrl, chapterUrl)
+    assert.equal(cached?.content, '新强刷正文', '慢旧响应不得覆写新强刷结果')
+  } finally {
+    fetchState.restore()
+  }
+})
+
+test('local-first content - legacy :: key remains readable and mismatched record is ignored', async () => {
+  const mock = await setupTestDb()
+  const sourceId = uniqueId('src')
+  const bookUrl = uniqueId('book')
+  const chapterUrl = uniqueId('ch')
+  const key = offlineChapterKey(sourceId, bookUrl, chapterUrl)
+  assert.equal(key, `${sourceId}::${bookUrl}::${chapterUrl}`, '章节键格式必须保持兼容')
+
+  mock.data.get('chapters')!.set(key, {
+    key, sourceId, bookUrl, chapterUrl, title: '老缓存', content: '老用户已缓存正文',
+    cachedAt: Date.now(), byteSize: 10,
+  })
+  assert.equal((await getOfflineChapter(sourceId, bookUrl, chapterUrl))?.content, '老用户已缓存正文')
+
+  // 模拟 :: 拼接碰撞：键相同但 record 三字段不匹配时必须按未命中处理
+  mock.data.get('chapters')!.set(key, {
+    key, sourceId, bookUrl, chapterUrl: 'other-chapter', title: '错误', content: '别的章节正文',
+    cachedAt: Date.now(), byteSize: 10,
+  })
+  assert.equal(await getOfflineChapter(sourceId, bookUrl, chapterUrl), null)
+})
+
 test('local-first toc - fresh IndexedDB hit skips network', async () => {
-  ensureIndexedDB()
+  await setupTestDb()
   const sourceId = uniqueId('src')
   const bookUrl = uniqueId('book')
   await putCachedChapters(sourceId, bookUrl, tocA)
@@ -291,7 +500,7 @@ test('local-first toc - fresh IndexedDB hit skips network', async () => {
 })
 
 test('local-first toc - miss fetches cloud and writes back IndexedDB', async () => {
-  ensureIndexedDB()
+  await setupTestDb()
   const sourceId = uniqueId('src')
   const bookUrl = uniqueId('book')
   const fetchState = mockFetch((call) => {
@@ -312,7 +521,7 @@ test('local-first toc - miss fetches cloud and writes back IndexedDB', async () 
 })
 
 test('local-first toc - stale cache returns immediately then silently syncs in background', async () => {
-  ensureIndexedDB()
+  await setupTestDb()
   const sourceId = uniqueId('src')
   const bookUrl = uniqueId('book')
   await putCachedChapters(sourceId, bookUrl, tocA, Date.now() - 6 * 60 * 1000)
@@ -337,8 +546,115 @@ test('local-first toc - stale cache returns immediately then silently syncs in b
   }
 })
 
+test('local-first toc - concurrent background syncs are deduped per canonical key', async () => {
+  await setupTestDb()
+  const sourceId = uniqueId('src')
+  const bookUrl = uniqueId('book')
+  const tocUrl = uniqueId('toc')
+  await putCachedChapters(sourceId, bookUrl, tocA, Date.now() - 6 * 60 * 1000, tocUrl)
+
+  let resolveBackground: ((value: Response) => void) | null = null
+  let normalCalls = 0
+  const fetchState = mockFetch((call) => {
+    if (!call.body?.refresh) {
+      normalCalls += 1
+      return new Promise<Response>(resolve => { resolveBackground = resolve })
+    }
+    return jsonResponse(tocB)
+  })
+  try {
+    const [first, second] = await Promise.all([
+      api.chapters(sourceId, bookUrl, undefined, { tocUrl }),
+      api.chapters(sourceId, bookUrl, undefined, { tocUrl }),
+    ])
+    assert.deepEqual(first, tocA)
+    assert.deepEqual(second, tocA)
+    await tick(30)
+    assert.equal(normalCalls, 1, '同 canonical key 的后台校验必须去重为一次请求')
+    resolveBackground!(jsonResponse(tocB))
+    await tick(60)
+    assert.deepEqual((await getCachedChapters(sourceId, bookUrl, tocUrl))?.chapters, tocB)
+  } finally {
+    fetchState.restore()
+  }
+})
+
+test('local-first toc - slow background sync cannot overwrite newer explicit refresh', async () => {
+  await setupTestDb()
+  const sourceId = uniqueId('src')
+  const bookUrl = uniqueId('book')
+  const tocUrl = uniqueId('toc')
+  await putCachedChapters(sourceId, bookUrl, tocA, Date.now() - 6 * 60 * 1000, tocUrl)
+
+  let resolveBackground: ((value: Response) => void) | null = null
+  let backgroundCalls = 0
+  const fetchState = mockFetch((call) => {
+    if (call.body?.refresh) return jsonResponse(tocC)
+    backgroundCalls += 1
+    return new Promise<Response>(resolve => { resolveBackground = resolve })
+  })
+  try {
+    const instant = await api.chapters(sourceId, bookUrl, undefined, { tocUrl })
+    assert.deepEqual(instant, tocA)
+    await tick(20)
+    assert.equal(backgroundCalls, 1)
+
+    const refreshed = await api.refreshChapters(sourceId, bookUrl, tocUrl)
+    assert.deepEqual(refreshed, tocC)
+    assert.deepEqual((await getCachedChapters(sourceId, bookUrl, tocUrl))?.chapters, tocC)
+
+    resolveBackground!(jsonResponse(tocB))
+    await tick(60)
+    assert.deepEqual(
+      (await getCachedChapters(sourceId, bookUrl, tocUrl))?.chapters,
+      tocC,
+      'generation 过期的慢后台响应不得覆盖新强刷结果',
+    )
+  } finally {
+    fetchState.restore()
+  }
+})
+
+test('local-first toc - background sync notifies subscribers after write and unsubscribe works', async () => {
+  await setupTestDb()
+  const sourceId = uniqueId('src')
+  const bookUrl = uniqueId('book')
+  const tocUrl = uniqueId('toc')
+  await putCachedChapters(sourceId, bookUrl, tocA, Date.now() - 6 * 60 * 1000, tocUrl)
+
+  const events: TocRefreshedEvent[] = []
+  const unsubscribe = subscribeTocRefreshed(event => { events.push(event) })
+  const fetchState = mockFetch((call) => {
+    assert.equal(call.url, '/api/books/chapters')
+    return jsonResponse(tocB)
+  })
+  try {
+    const instant = await api.chapters(sourceId, bookUrl, undefined, { tocUrl })
+    assert.deepEqual(instant, tocA)
+    await tick(80)
+    assert.equal(fetchState.calls.length, 1)
+    assert.equal(events.length, 1, '后台写回成功后应触发一次订阅回调')
+    assert.equal(events[0].sourceId, sourceId)
+    assert.equal(events[0].tocUrl, tocUrl, '回调应携带规范化 tocUrl')
+    assert.deepEqual(events[0].chapters, tocB)
+    assert.deepEqual((await getCachedChapters(sourceId, bookUrl, tocUrl))?.chapters, tocB, '回调前应已写入 IndexedDB')
+
+    unsubscribe()
+    const bookUrl2 = uniqueId('book')
+    const tocUrl2 = uniqueId('toc')
+    await putCachedChapters(sourceId, bookUrl2, tocA, Date.now() - 6 * 60 * 1000, tocUrl2)
+    await api.chapters(sourceId, bookUrl2, undefined, { tocUrl: tocUrl2 })
+    await tick(80)
+    assert.equal(fetchState.calls.length, 2)
+    assert.equal(events.length, 1, '取消订阅后不再收到后台更新事件')
+  } finally {
+    unsubscribe()
+    fetchState.restore()
+  }
+})
+
 test('local-first toc - explicit refresh bypasses local cache and overwrites it', async () => {
-  ensureIndexedDB()
+  await setupTestDb()
   const sourceId = uniqueId('src')
   const bookUrl = uniqueId('book')
   await putCachedChapters(sourceId, bookUrl, tocA)
@@ -365,6 +681,119 @@ test('local-first toc - explicit refresh bypasses local cache and overwrites it'
   } finally {
     fetchState.restore()
   }
+})
+
+test('local-first toc - unifies bookUrl/tocUrl to server toc key across shelf open and reader refresh', async () => {
+  await setupTestDb()
+  const sourceId = uniqueId('src')
+  const bookUrl = uniqueId('book')
+  const tocUrl = uniqueId('toc')
+  assert.equal(canonicalTocCacheKey(sourceId, bookUrl, tocUrl), canonicalTocCacheKey(sourceId, tocUrl))
+  assert.notEqual(canonicalTocCacheKey(sourceId, bookUrl, tocUrl), canonicalTocCacheKey(sourceId, bookUrl))
+  await putCachedChapters(sourceId, bookUrl, tocA, Date.now(), tocUrl)
+
+  const fetchState = mockFetch(() => {
+    throw new Error('same canonical key should hit local cache without network')
+  })
+  try {
+    const shelfStyle = await api.chapters(sourceId, tocUrl)
+    assert.deepEqual(shelfStyle, tocA)
+    const readerStyle = await api.chapters(sourceId, bookUrl, undefined, { tocUrl })
+    assert.deepEqual(readerStyle, tocA)
+    assert.equal(fetchState.calls.length, 0)
+  } finally {
+    fetchState.restore()
+  }
+
+  const refreshState = mockFetch((call) => {
+    assert.equal(call.url, '/api/books/chapters')
+    assert.equal(call.body?.bookUrl, tocUrl, '发往服务端的 bookUrl 必须是规范 tocUrl')
+    assert.equal(call.body?.refresh, true)
+    return jsonResponse(tocB)
+  })
+  try {
+    const refreshed = await api.refreshChapters(sourceId, bookUrl, tocUrl)
+    assert.deepEqual(refreshed, tocB)
+    assert.equal(refreshState.calls.length, 1)
+    const viaShelfKey = await api.chapters(sourceId, tocUrl)
+    assert.deepEqual(viaShelfKey, tocB)
+    assert.equal(refreshState.calls.length, 1)
+  } finally {
+    refreshState.restore()
+  }
+})
+
+test('local-first cache - clearOfflineBook and clearAllOffline remove cached TOCs', async () => {
+  await setupTestDb()
+  const sourceId = uniqueId('src')
+  const bookUrl = uniqueId('book')
+  const tocUrl = uniqueId('toc')
+  const chapterUrl = uniqueId('ch')
+  await putOfflineChapter(sourceId, bookUrl, chapterUrl, '第一章', '本地正文')
+  await putCachedChapters(sourceId, bookUrl, tocA, Date.now(), tocUrl)
+  assert.ok(await getCachedChapters(sourceId, bookUrl, tocUrl))
+
+  const removed = await clearOfflineBook(sourceId, bookUrl)
+  assert.equal(removed, 1)
+  assert.equal(await getCachedChapters(sourceId, bookUrl, tocUrl), null, 'clearOfflineBook 必须一并清理 tocs')
+
+  const otherBook = uniqueId('book')
+  const otherToc = uniqueId('toc')
+  await putCachedChapters(sourceId, otherBook, tocB, Date.now(), otherToc)
+  assert.ok(await getCachedChapters(sourceId, otherBook, otherToc))
+  await clearAllOffline()
+  assert.equal(await getCachedChapters(sourceId, otherBook, otherToc), null, 'clearAllOffline 必须清空 tocs')
+  assert.equal(await getOfflineChapter(sourceId, bookUrl, chapterUrl), null)
+})
+
+test('local-first cache - blocked open times out, clears dbPromise, and api falls back to cloud', async () => {
+  const mock = await setupTestDb({ blockedFirstOpen: true })
+  const sourceId = uniqueId('src')
+  const bookUrl = uniqueId('book')
+  const tocUrl = uniqueId('toc')
+  const cloudChapters = [{ index: 0, title: '云端章节', url: 'https://example.test/cloud/1' }]
+  const fetchState = mockFetch((call) => {
+    assert.equal(call.url, '/api/books/chapters')
+    return jsonResponse(cloudChapters)
+  })
+  try {
+    const started = Date.now()
+    const chapters = await api.chapters(sourceId, bookUrl, undefined, { tocUrl })
+    assert.ok(Date.now() - started >= 1000, 'blocked open 必须等待超时后降级，不能永久挂起')
+    assert.deepEqual(chapters, cloudChapters)
+    assert.equal(fetchState.calls.length, 1, 'IndexedDB blocked 后 api 应回源云端')
+    assert.equal(mock.openCalls, 2, '超时 reject 后必须清掉 dbPromise，回写时重新 open')
+    assert.deepEqual((await getCachedChapters(sourceId, bookUrl, tocUrl))?.chapters, cloudChapters)
+  } finally {
+    fetchState.restore()
+  }
+})
+
+test('local-first cache - versionchange closes connection and clears dbPromise', async () => {
+  const mock = await setupTestDb()
+  const sourceId = uniqueId('src')
+  const bookUrl = uniqueId('book')
+  await putCachedChapters(sourceId, bookUrl, tocA)
+  assert.equal(mock.openCalls, 1)
+  const db = mock.openedDbs[0]
+  assert.equal(typeof db.onversionchange, 'function', 'openDb 必须安装 onversionchange')
+  db.onversionchange?.({ target: db })
+  assert.equal(db.closed, 1, 'versionchange 应主动 close 旧连接')
+
+  const cached = await getCachedChapters(sourceId, bookUrl)
+  assert.deepEqual(cached?.chapters, tocA)
+  assert.equal(mock.openCalls, 2, 'versionchange 后下一次访问应重建连接')
+})
+
+test('local-first cache - main and ReaderScreen share canonical TOC key and refresh force paths', () => {
+  const main = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8')
+  const reader = readFileSync(new URL('../src/ReaderScreen.tsx', import.meta.url), 'utf8')
+  assert.ok(main.includes('api.chapters(safeDetails.sourceId, item.bookUrl, undefined, { tocUrl: safeDetails.tocUrl })'), '书架开书必须同时携带 bookUrl 与 tocUrl')
+  assert.ok(reader.includes('api.chapters(sourceId, bookUrl, undefined, { tocUrl: currentBook.details.tocUrl })'), '阅读器目录校验必须使用同一 canonical key')
+  assert.ok(reader.includes('api.refreshChapters(sourceId, bookUrl, currentBook.details.tocUrl)'), '阅读器强刷必须使用同一 canonical key')
+  assert.ok(reader.includes('const unsubscribe = subscribeTocRefreshed'), 'ReaderScreen 必须订阅后台目录更新')
+  assert.ok(reader.includes('return unsubscribe'), 'ReaderScreen 卸载时必须取消订阅')
+  assert.ok(reader.includes('api.content(currentBook.details.sourceId, chapter.url, currentBook.bookUrl, { forceRefresh: true })'), '替换净化规则变更重载正文必须强刷绕过缓存')
 })
 
 test('local-first cache - SW no longer has dead /api/book/toc rule and keeps reader POST APIs out of cache', () => {

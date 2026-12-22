@@ -3720,7 +3720,7 @@ function App() {
     }
 
     try {
-      const chaptersP = api.chapters(safeDetails.sourceId, safeDetails.tocUrl)
+      const chaptersP = api.chapters(safeDetails.sourceId, item.bookUrl, undefined, { tocUrl: safeDetails.tocUrl })
       const progress = await api.progress(safeDetails.sourceId, item.bookUrl).catch(() => undefined)
       const chapters = await chaptersP
 

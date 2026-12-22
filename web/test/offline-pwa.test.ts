@@ -38,6 +38,12 @@ class MockIDBCursor {
     const rec = this.records[this.index]
     return rec?.key ?? `${rec?.sourceId}_${rec?.bookUrl}_${rec?.chapterUrl}`
   }
+  delete() {
+    if (this.index < this.records.length) {
+      this.records.splice(this.index, 1)
+      if (this.index > 0) this.index -= 1
+    }
+  }
   continue() {
     this.index++
     setTimeout(() => {
@@ -120,8 +126,12 @@ class MockIDBObjectStore {
 
 class MockIDBTransaction {
   store: MockIDBObjectStore
+  oncomplete: ((e: any) => void) | null = null
+  onerror: ((e: any) => void) | null = null
+  onabort: ((e: any) => void) | null = null
   constructor(store: MockIDBObjectStore) {
     this.store = store
+    setTimeout(() => this.oncomplete?.({ target: this }), 5)
   }
   objectStore(_name: string) {
     return this.store

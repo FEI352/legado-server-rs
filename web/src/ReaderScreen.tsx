@@ -2,7 +2,7 @@ import React, { CSSProperties, PointerEvent as ReactPointerEvent, useCallback, u
 import { displayChapterTitle as formatChapterTitle } from './searchFilters'
 import { flushSync } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { api, BookDetails, BookmarkRecord, Chapter, ReadingProgress, SearchResult } from './api'
+import { api, BookDetails, BookmarkRecord, Chapter, ReadingProgress, SearchResult, subscribeTocRefreshed } from './api'
 import { Icon } from './icons'
 import { bookmarkOffsetFromPosition, bookmarkPositionFraction, bookmarkSnippet } from './bookmarkPos'
 import { BookmarkListModal } from './BookmarkListModal'
@@ -37,6 +37,7 @@ import { ReplaceRulesModal } from './ReplaceRulesModal'
 import { OfflineCacheModal } from './OfflineCacheModal'
 import { ButtonSpinner } from './ButtonSpinner'
 import {
+  canonicalTocUrl,
   downloadChaptersToOffline,
   getOfflineChaptersSet,
   putOfflineChapter,
@@ -316,6 +317,8 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
   chapterIndexRef.current = chapterIndex
   const activeBookUrlRef = useRef(openBook.bookUrl)
   activeBookUrlRef.current = currentBook.bookUrl
+  const currentBookRef = useRef(openBook)
+  currentBookRef.current = currentBook
   const [tocRefreshing, setTocRefreshing] = useState(false)
   const tocRefreshingRef = useRef(false)
   const [content, setContent] = useState('')
@@ -566,7 +569,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     const bookUrl = currentBook.bookUrl
     if (isLocalBook({ sourceId, bookUrl })) return
     let cancelled = false
-    void api.chapters(sourceId, bookUrl)
+    void api.chapters(sourceId, bookUrl, undefined, { tocUrl: currentBook.details.tocUrl })
       .then(latestChapters => {
         if (cancelled || latestChapters.length === 0) return
         setCurrentBook(prev => {
@@ -578,7 +581,36 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
       })
       .catch(() => undefined)
     return () => { cancelled = true }
-  }, [currentBook.bookUrl, currentBook.details.sourceId])
+  }, [currentBook.bookUrl, currentBook.details.sourceId, currentBook.details.tocUrl])
+
+  // 后台目录静默校验/显式刷新写回 IndexedDB 后同步当前阅读器章节列表：
+  // 按当前章节 URL 重新对齐下标并保留既有章节对象身份，不打断当前章正文与滚动位置。
+  useEffect(() => {
+    const sourceId = currentBook.details.sourceId
+    const bookUrl = currentBook.bookUrl
+    const tocUrl = canonicalTocUrl(bookUrl, currentBook.details.tocUrl)
+    if (isLocalBook({ sourceId, bookUrl })) return
+    const unsubscribe = subscribeTocRefreshed(event => {
+      if (event.sourceId !== sourceId || event.tocUrl !== tocUrl) return
+      if (!Array.isArray(event.chapters) || event.chapters.length === 0) return
+      const prev = currentBookRef.current
+      if (prev.bookUrl !== bookUrl || prev.details.sourceId !== sourceId) return
+      if (event.chapters.length < prev.chapters.length) return
+      const merged = mergeChapterList(prev.chapters, event.chapters)
+      const currentUrl = prev.chapters[chapterIndexRef.current]?.url
+      let nextIndex = chapterIndexRef.current
+      if (currentUrl) {
+        const matched = merged.findIndex(item => item.url === currentUrl)
+        if (matched >= 0) nextIndex = matched
+      }
+      if (nextIndex >= merged.length) nextIndex = Math.max(0, merged.length - 1)
+      setCurrentBook(curr => (curr.bookUrl === bookUrl && curr.details.sourceId === sourceId) ? { ...curr, chapters: merged } : curr)
+      if (nextIndex !== chapterIndexRef.current) setChapterIndex(nextIndex)
+      saveReaderSession({ ...prev, chapters: merged }, nextIndex)
+      setCacheStatus(prevStatus => ({ ...prevStatus, total: Math.max(prevStatus.total, merged.length) }))
+    })
+    return unsubscribe
+  }, [currentBook.bookUrl, currentBook.details.sourceId, currentBook.details.tocUrl])
 
   // Sync cache status with bookshelf and local IndexedDB
   const syncCacheStatus = useCallback(async () => {
@@ -1610,7 +1642,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     tocRefreshingRef.current = true
     setTocRefreshing(true)
     try {
-      const latest = await api.refreshChapters(sourceId, bookUrl)
+      const latest = await api.refreshChapters(sourceId, bookUrl, currentBook.details.tocUrl)
       if (activeBookUrlRef.current !== bookUrl) return
       if (!Array.isArray(latest) || latest.length === 0) {
         throw new Error(t('reader.tocRefreshEmpty', '书源未返回章节'))
@@ -3336,7 +3368,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
             setLoadedChapterUrl('')
             setContent('')
             setLoading(true)
-            api.content(currentBook.details.sourceId, chapter.url, currentBook.bookUrl)
+            api.content(currentBook.details.sourceId, chapter.url, currentBook.bookUrl, { forceRefresh: true })
               .then(res => {
                 setContent(res.content)
                 setLoadedChapterUrl(chapter.url)

@@ -212,7 +212,7 @@ export async function inspectSingleSource(
     if (isCancelled?.() || signal?.aborted) return { ...base, status: 'idle', summaryText: '待校验' }
     const details = await api.details(result.sourceId, result.bookUrl, signal)
     if (isCancelled?.() || signal?.aborted) return { ...base, status: 'idle', summaryText: '待校验' }
-    const chapters = await api.chapters(result.sourceId, details.tocUrl, signal)
+    const chapters = await api.chapters(result.sourceId, result.bookUrl, signal, { tocUrl: details.tocUrl })
     if (isCancelled?.() || signal?.aborted) return { ...base, status: 'idle', summaryText: '待校验' }
     const totalChapters = chapters.length
     const latestChapterTitle = chapters.at(-1)?.title

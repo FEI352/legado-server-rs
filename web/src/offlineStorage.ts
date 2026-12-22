@@ -38,9 +38,10 @@ export type OfflineTocChapter = {
 }
 
 export interface OfflineTocRecord {
-  key: string // `${sourceId}::${bookUrl}`
+  key: string // `${sourceId}::${canonicalTocUrl}`
   sourceId: string
   bookUrl: string
+  tocUrl: string
   chapters: OfflineTocChapter[]
   updatedAt: number
 }
@@ -53,8 +54,34 @@ const STORE_TOCS = 'tocs'
 const SNAPSHOT_SHELF_KEY = 'legado_shelf_snapshot'
 const OFFLINE_PROGRESS_QUEUE_KEY = 'legado_offline_progress_queue'
 const LRU_EVICT_KEY = 'legado_lru_evict_enabled'
+const OFFLINE_DB_OPEN_TIMEOUT_MS = 1500
 
 let dbPromise: Promise<IDBDatabase> | null = null
+
+function asError(value: unknown, fallback: string): Error {
+  if (value instanceof Error) return value
+  if (value && typeof value === 'object' && 'message' in value) {
+    const message = String((value as { message?: unknown }).message ?? '')
+    if (message) return new Error(message)
+  }
+  return new Error(fallback)
+}
+
+/**
+ * 关闭并丢弃当前 IndexedDB 连接。
+ * 供多标签版本升级/测试隔离后安全重建连接；调用后下一次访问会重新 open。
+ */
+export async function closeOfflineDb(): Promise<void> {
+  const pending = dbPromise
+  dbPromise = null
+  if (!pending) return
+  try {
+    const db = await pending
+    db.close?.()
+  } catch {
+    // 忽略旧连接关闭错误
+  }
+}
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise
@@ -63,8 +90,29 @@ function openDb(): Promise<IDBDatabase> {
     // 否则同进程后续测试/环境恢复后又拿到旧的 rejected promise。
     return Promise.reject(new Error('IndexedDB not supported in current environment'))
   }
-  dbPromise = new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION)
+  let pending!: Promise<IDBDatabase>
+  pending = new Promise((resolve, reject) => {
+    let settled = false
+    let blockedTimer: ReturnType<typeof setTimeout> | null = null
+    const fail = (err: unknown, fallback: string) => {
+      if (settled) return
+      settled = true
+      if (blockedTimer) {
+        clearTimeout(blockedTimer)
+        blockedTimer = null
+      }
+      if (dbPromise === pending) dbPromise = null
+      reject(asError(err, fallback))
+    }
+
+    let request: IDBOpenDBRequest
+    try {
+      request = indexedDB.open(DB_NAME, DB_VERSION)
+    } catch (err) {
+      fail(err, 'IndexedDB open failed')
+      return
+    }
+
     request.onupgradeneeded = () => {
       const db = request.result
       if (!db.objectStoreNames.contains(STORE_CHAPTERS)) {
@@ -76,21 +124,59 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_TOCS, { keyPath: 'key' })
       }
     }
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => {
-      dbPromise = null
-      reject(request.error)
+    request.onsuccess = () => {
+      if (settled) {
+        try { request.result?.close?.() } catch { /* ignore */ }
+        return
+      }
+      settled = true
+      if (blockedTimer) {
+        clearTimeout(blockedTimer)
+        blockedTimer = null
+      }
+      const db = request.result
+      // 多标签 v1→v2 升级时旧连接必须主动让路，否则新标签的 open 会卡在 blocked。
+      db.onversionchange = () => {
+        try { db.close() } catch { /* ignore */ }
+        if (dbPromise === pending) dbPromise = null
+      }
+      resolve(db)
+    }
+    request.onerror = () => fail(request.error, 'IndexedDB open failed')
+    request.onblocked = () => {
+      if (settled || blockedTimer) return
+      // 旧标签迟迟不关闭时不能永久挂起（否则 api 的本地缓存 fallback 全失效）。
+      blockedTimer = setTimeout(() => {
+        fail(new Error('IndexedDB open blocked by another tab'), 'IndexedDB open blocked')
+      }, OFFLINE_DB_OPEN_TIMEOUT_MS)
     }
   })
-  return dbPromise
+  dbPromise = pending
+  return pending
 }
 
-function makeChapterKey(sourceId: string, bookUrl: string, chapterUrl: string): string {
+/**
+ * 章节缓存键格式保持 `${sourceId}::${bookUrl}::${chapterUrl}` 不变，
+ * 以兼容老用户已离线缓存的 IndexedDB 记录；`::` 拼接歧义由读取时校验 record 三字段兜底。
+ */
+export function offlineChapterKey(sourceId: string, bookUrl: string, chapterUrl: string): string {
   return `${sourceId}::${bookUrl}::${chapterUrl}`
 }
 
-function makeTocKey(sourceId: string, bookUrl: string): string {
-  return `${sourceId}::${bookUrl}`
+function makeChapterKey(sourceId: string, bookUrl: string, chapterUrl: string): string {
+  return offlineChapterKey(sourceId, bookUrl, chapterUrl)
+}
+
+/**
+ * 目录缓存 URL 规范：与服务端 `book_toc_cache` 的 `toc_url` 键保持一致，
+ * 优先使用真实 tocUrl，缺失时才回退到 bookUrl。
+ */
+export function canonicalTocUrl(bookUrl: string, tocUrl?: string | null): string {
+  return (tocUrl ?? '').trim() || (bookUrl ?? '').trim()
+}
+
+export function canonicalTocCacheKey(sourceId: string, bookUrl: string, tocUrl?: string | null): string {
+  return `${(sourceId ?? '').trim()}::${canonicalTocUrl(bookUrl, tocUrl)}`
 }
 
 /**
@@ -160,7 +246,13 @@ export async function getOfflineChapter(
       const req = store.get(key)
       req.onsuccess = () => {
         const record = req.result as OfflineChapterRecord | undefined
-        if (record && record.content) {
+        if (
+          record &&
+          record.content &&
+          record.sourceId === sourceId &&
+          record.bookUrl === bookUrl &&
+          record.chapterUrl === chapterUrl
+        ) {
           resolve({ title: record.title, content: record.content })
         } else {
           resolve(null)
@@ -181,14 +273,17 @@ export async function putCachedChapters(
   sourceId: string,
   bookUrl: string,
   chapters: OfflineTocChapter[],
-  updatedAt = Date.now()
+  updatedAt = Date.now(),
+  tocUrl?: string | null
 ): Promise<void> {
-  if (!sourceId || !bookUrl || !Array.isArray(chapters)) return
+  const normalizedTocUrl = canonicalTocUrl(bookUrl, tocUrl)
+  if (!sourceId || !normalizedTocUrl || !Array.isArray(chapters)) return
   const db = await openDb()
   const record: OfflineTocRecord = {
-    key: makeTocKey(sourceId, bookUrl),
+    key: canonicalTocCacheKey(sourceId, bookUrl, tocUrl),
     sourceId,
-    bookUrl,
+    bookUrl: (bookUrl ?? '').trim() || normalizedTocUrl,
+    tocUrl: normalizedTocUrl,
     chapters,
     updatedAt,
   }
@@ -198,8 +293,21 @@ export async function putCachedChapters(
       const tx = db.transaction(STORE_TOCS, 'readwrite')
       const store = tx.objectStore(STORE_TOCS)
       const req = store.put(record)
-      req.onsuccess = () => resolve()
-      req.onerror = () => reject(req.error)
+      let settled = false
+      const fail = (err: unknown, fallback: string) => {
+        if (settled) return
+        settled = true
+        reject(asError(err, fallback))
+      }
+      req.onerror = () => fail(req.error, 'put cached chapters failed')
+      // 等整个事务提交完成再 resolve，避免“请求成功但事务未落盘”的假成功。
+      tx.oncomplete = () => {
+        if (settled) return
+        settled = true
+        resolve()
+      }
+      tx.onerror = () => fail(tx.error, 'put cached chapters transaction failed')
+      tx.onabort = () => fail(tx.error, 'put cached chapters transaction aborted')
     } catch (err) {
       reject(err)
     }
@@ -211,10 +319,11 @@ export async function putCachedChapters(
  */
 export async function getCachedChapters(
   sourceId: string,
-  bookUrl: string
+  bookUrl: string,
+  tocUrl?: string | null
 ): Promise<OfflineTocRecord | null> {
   const db = await openDb()
-  const key = makeTocKey(sourceId, bookUrl)
+  const key = canonicalTocCacheKey(sourceId, bookUrl, tocUrl)
 
   return new Promise((resolve, reject) => {
     try {
@@ -321,13 +430,13 @@ export async function getOfflineStorageStats(): Promise<OfflineStorageStats> {
 /**
  * Clears offline chapters for a specific book
  */
-export async function clearOfflineBook(sourceId: string, bookUrl: string): Promise<number> {
+export async function clearOfflineBook(sourceId: string, bookUrl: string, tocUrl?: string | null): Promise<number> {
   // 漫画的清单快照也要一起清：否则用户点了"清除本机缓存"，漫画那边还留着元数据，
   // 表现为「清不干净」（而且要等下一个人来问为什么）。SW 里的图片字节由 SW 自己的配额策略负责。
   void clearMangaManifests(sourceId, bookUrl)
   const db = await openDb()
 
-  return new Promise((resolve, reject) => {
+  const removed = await new Promise<number>((resolve, reject) => {
     try {
       const tx = db.transaction(STORE_CHAPTERS, 'readwrite')
       const store = tx.objectStore(STORE_CHAPTERS)
@@ -353,6 +462,51 @@ export async function clearOfflineBook(sourceId: string, bookUrl: string): Promi
       reject(err)
     }
   })
+
+  // 一并清理本地目录缓存；否则“清空缓存”后旧目录仍会本地秒开。
+  await new Promise<void>((resolve, reject) => {
+    try {
+      const tx = db.transaction(STORE_TOCS, 'readwrite')
+      const store = tx.objectStore(STORE_TOCS)
+      const directKeys = new Set<string>([
+        canonicalTocCacheKey(sourceId, bookUrl, tocUrl),
+        canonicalTocCacheKey(sourceId, bookUrl),
+      ])
+      if (tocUrl) directKeys.add(canonicalTocCacheKey(sourceId, tocUrl))
+      for (const key of directKeys) store.delete(key)
+
+      const keysToDelete = new Set<string>()
+      const cursorReq = store.openCursor()
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result
+        if (cursor) {
+          const record = cursor.value as OfflineTocRecord | undefined
+          if (
+            record &&
+            record.sourceId === sourceId &&
+            (record.bookUrl === bookUrl ||
+              record.tocUrl === bookUrl ||
+              (tocUrl && (record.bookUrl === tocUrl || record.tocUrl === tocUrl)))
+          ) {
+            keysToDelete.add(record.key ?? String(cursor.primaryKey))
+          }
+          cursor.continue()
+        } else {
+          for (const key of keysToDelete) store.delete(key)
+        }
+      }
+      cursorReq.onerror = () => {
+        try { tx.abort?.() } catch { /* ignore */ }
+      }
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(asError(tx.error, 'clear cached chapters transaction failed'))
+      tx.onabort = () => reject(asError(tx.error, 'clear cached chapters transaction aborted'))
+    } catch (err) {
+      reject(err)
+    }
+  })
+
+  return removed
 }
 
 /**
@@ -363,13 +517,25 @@ export async function clearAllOffline(): Promise<void> {
   void clearMangaManifests()
   const db = await openDb()
 
-  return new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     try {
       const tx = db.transaction(STORE_CHAPTERS, 'readwrite')
       const store = tx.objectStore(STORE_CHAPTERS)
-      const req = store.clear()
-      req.onsuccess = () => resolve()
-      req.onerror = () => reject(req.error)
+      store.clear()
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(asError(tx.error, 'clear offline chapters transaction failed'))
+      tx.onabort = () => reject(asError(tx.error, 'clear offline chapters transaction aborted'))
+    } catch (err) {
+      reject(err)
+    }
+  })
+  await new Promise<void>((resolve, reject) => {
+    try {
+      const tx = db.transaction(STORE_TOCS, 'readwrite')
+      tx.objectStore(STORE_TOCS).clear()
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(asError(tx.error, 'clear cached chapters transaction failed'))
+      tx.onabort = () => reject(asError(tx.error, 'clear cached chapters transaction aborted'))
     } catch (err) {
       reject(err)
     }
