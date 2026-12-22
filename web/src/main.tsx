@@ -10,6 +10,7 @@ import { OpenBook, ReaderScreen } from './ReaderScreen'
 import { MangaReaderScreen } from './MangaReaderScreen'
 import { AudiobookPlayerScreen } from './AudiobookPlayerScreen'
 import { applyAppFontFamily, getAppFontFamily, loadReaderSettings, ReaderSettings, ReaderTheme, saveReaderSettings } from './readerSettings'
+import { READER_SESSION_KEY, saveReaderSession } from './readerSession'
 import { syncPwaThemeColor } from './pwaThemeSync'
 import { AppHeader } from './AppHeader'
 import { cleanAuthor, cleanTitle, defaultSearchFilters, filterSearchGroups, isExactMatch, isPopularMatch, SearchFilters, SearchGroup, SortMode, displayChapterTitle } from './searchFilters'
@@ -78,7 +79,6 @@ function resolveShelfCover(item: { coverKey?: string; coverUrl?: string }): stri
 type Page = 'sources' | 'subscriptions' | 'library' | 'shelf' | 'reader' | 'rules' | 'webdav' | 'explore' | 'bookmarks'
 /** 从「书签」页跳进阅读器时要落到的位置（章序号 + 章内字符偏移；章名用于换源后重新定位）。 */
 type BookmarkJumpTarget = { chapterIndex: number; chapterPos: number; chapterName?: string | null }
-const readerStorageKey = 'legado-open-book-v1'
 const pageFromHash = (): Page => location.hash === '#sources' ? 'sources' : location.hash === '#subscriptions' ? 'subscriptions' : location.hash === '#rules' || location.hash === '#replace-rules' ? 'rules' : location.hash === '#webdav' ? 'webdav' : location.hash === '#shelf' ? 'shelf' : location.hash === '#reader' ? 'reader' : location.hash === '#explore' ? 'explore' : location.hash === '#bookmarks' ? 'bookmarks' : location.hash === '#library' ? 'library' : 'shelf'
 
 function SourceChoiceList({
@@ -3587,7 +3587,7 @@ function App() {
     bookmark?: { chapterIndex: number; chapterPos: number }
   } | null>(() => {
     try {
-      return JSON.parse(sessionStorage.getItem(readerStorageKey) ?? 'null')
+      return JSON.parse(sessionStorage.getItem(READER_SESSION_KEY) ?? 'null')
     } catch {
       return null
     }
@@ -3695,7 +3695,7 @@ function App() {
       details: book.details, bookUrl: book.bookUrl, chapters: book.chapters,
       progress: book.progress, bookKind: book.bookKind,
     }
-    sessionStorage.setItem(readerStorageKey, JSON.stringify({ book: sessionBook, index }))
+    saveReaderSession(sessionBook, index)
     location.hash = '#reader'
     setPage('reader')
   }

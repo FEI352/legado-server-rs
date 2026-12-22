@@ -617,6 +617,8 @@ pub struct SearchResult {
 pub struct BookRequest {
     pub source_id: String,
     pub book_url: String,
+    #[serde(default, alias = "forceRefresh")]
+    pub refresh: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2204,4 +2206,19 @@ pub struct BookCoverRow {
     pub missing_attempts: i32,
     pub last_attempt_at: i64,
     pub updated_at: i64,
+}
+
+#[cfg(test)]
+mod request_refresh_tests {
+    use super::BookRequest;
+
+    #[test]
+    fn book_request_refresh_defaults_false_and_accepts_alias() {
+        let plain: BookRequest = serde_json::from_str(r#"{"sourceId":"s","bookUrl":"u"}"#).unwrap();
+        assert!(!plain.refresh);
+        let refresh: BookRequest = serde_json::from_str(r#"{"sourceId":"s","bookUrl":"u","refresh":true}"#).unwrap();
+        assert!(refresh.refresh);
+        let alias: BookRequest = serde_json::from_str(r#"{"sourceId":"s","bookUrl":"u","forceRefresh":true}"#).unwrap();
+        assert!(alias.refresh);
+    }
 }

@@ -16,7 +16,7 @@ use axum::body::Body;
 use axum::extract::ws::{CloseFrame, Message as WsMsg, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
-use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
@@ -326,6 +326,39 @@ async fn book_chapters(State(st): State<AppState>, headers: HeaderMap, Json(req)
         }
         return api_error_response(StatusCode::NOT_FOUND, "not_found", "书源不存在", &headers);
     };
+    if req.refresh {
+        let bctx = BookContext::from_db(&st.db, &req.source_id, &req.book_url);
+        let fresh = tokio::time::timeout(Duration::from_secs(40), st.runner.chapters(&src.json, &req.book_url, Some(bctx))).await;
+        return match fresh {
+            Ok(Ok(chs)) if !chs.is_empty() => {
+                if let Err(e) = st.db.save_toc_cache(&req.source_id, &req.book_url, &chs) {
+                    tracing::warn!("refresh toc cache save failed: {e}");
+                }
+                let _ = st.db.sync_shelf_toc_total(&req.source_id, &req.book_url, chs.len() as i32);
+                let mut resp = Json(chs).into_response();
+                resp.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                resp
+            }
+            Ok(Err(e)) => api_error_response(
+                StatusCode::BAD_GATEWAY,
+                "source_execution_failed",
+                &format!("刷新目录失败：{}", e.0),
+                &headers,
+            ),
+            Err(_) => api_error_response(
+                StatusCode::GATEWAY_TIMEOUT,
+                "source_execution_timeout",
+                "刷新目录超时，请稍后重试",
+                &headers,
+            ),
+            _ => api_error_response(
+                StatusCode::BAD_GATEWAY,
+                "source_execution_failed",
+                "刷新目录失败：书源返回空目录，已保留原有缓存",
+                &headers,
+            ),
+        };
+    }
     if let Some((cached, age_ms)) = read_cached_toc_with_age(&st.db, &req.source_id, &req.book_url) {
         if age_ms > 5 * 60 * 1000 {
             let db_bg = st.db.clone();

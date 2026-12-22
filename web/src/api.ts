@@ -791,6 +791,8 @@ export const api = {
     request<LocalSearchResponse>('/api/search/local', { method: 'POST', body: JSON.stringify(payload), signal }),
   details: (sourceId: string, bookUrl: string, signal?: AbortSignal) => request<BookDetails>('/api/books/details', { method: 'POST', body: JSON.stringify({ sourceId, bookUrl }), signal }),
   chapters: (sourceId: string, bookUrl: string, signal?: AbortSignal) => request<Chapter[]>('/api/books/chapters', { method: 'POST', body: JSON.stringify({ sourceId, bookUrl }), signal }),
+  /** 强制刷新章节列表：跳过服务端目录缓存直接回源，成功后原子更新目录与章节索引。 */
+  refreshChapters: (sourceId: string, bookUrl: string) => request<Chapter[]>('/api/books/chapters', { method: 'POST', cache: 'no-store', body: JSON.stringify({ sourceId, bookUrl, refresh: true }) }),
   /**
    * 漫画章节图片清单（方案 E · P1）。
    * 返回**服务端 key + 状态 + 宽高**；图片本身走 `imageUrl(key)`。

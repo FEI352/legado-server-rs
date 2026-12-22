@@ -62,6 +62,26 @@ impl Database {
         })
     }
 
+    pub fn sync_shelf_toc_total(&self, source_id: &str, toc_url: &str, total: i32) -> DbResult<()> {
+        if total <= 0 {
+            return Ok(());
+        }
+        let now = now_ms();
+        self.write(|db| {
+            let Some(book_url) = resolve_shelf_book_url(db, source_id, toc_url)? else {
+                return Ok(());
+            };
+            db.execute(
+                "update book_cache_status
+                 set total_chapters = case when total_chapters < ?1 then ?1 else total_chapters end,
+                     updated_at = ?2
+                 where source_id = ?3 and book_url = ?4",
+                params![total, now, source_id, book_url],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn get_chapter_title(&self, source_id: &str, book_url: &str, chapter_url: &str) -> DbResult<Option<String>> {
         self.read(|db| {
             if let Some(t) = db

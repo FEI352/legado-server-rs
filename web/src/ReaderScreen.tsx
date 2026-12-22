@@ -27,6 +27,7 @@ import type { ScrollStreamSlot } from './readerScrollStream'
 import { clampScrollPosition, defaultReaderSettings, getReaderFontFamily, ReaderSettings, scrollPosition, TtsEngineType } from './readerSettings'
 import { convertParagraphText } from './zhConvert'
 import { SourceSwitchModal, switchBookSource } from './sourceSwitch'
+import { mergeChapterList, saveReaderSession } from './readerSession'
 import { toast } from './Toast'
 import { processChapterForTts, TtsChapterData } from './ttsTextProcessor'
 import { ITtsEngine, WebSpeechEngine, HttpAudioTtsEngine, TtsPlayState, TtsSpeakMode, isPlayInterruptedError } from './ttsEngine'
@@ -77,8 +78,8 @@ type ReaderScreenProps = {
   startBookmark?: { chapterIndex: number; chapterPos: number }
 }
 
-function IconButton({ label, icon, onClick, className = '' }: { label: string; icon: Parameters<typeof Icon>[0]['name']; onClick: () => void; className?: string }) {
-  return <button className={`reader-icon-button ${className}`} title={label} aria-label={label} onClick={onClick}><Icon name={icon} /></button>
+function IconButton({ label, icon, onClick, className = '', disabled = false }: { label: string; icon: Parameters<typeof Icon>[0]['name']; onClick: () => void; className?: string; disabled?: boolean }) {
+  return <button type="button" className={`reader-icon-button ${className}`.trim()} title={label} aria-label={label} disabled={disabled} onClick={onClick}><Icon name={icon} /></button>
 }
 
 function SettingRange({ label, value, min, max, step, onChange, display }: { label: string; value: number; min: number; max: number; step: number; onChange: (value: number) => void; display: string }) {
@@ -311,6 +312,12 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
   const { t } = useTranslation()
   const [currentBook, setCurrentBook] = useState<OpenBook>(openBook)
   const [chapterIndex, setChapterIndex] = useState(startIndex)
+  const chapterIndexRef = useRef(startIndex)
+  chapterIndexRef.current = chapterIndex
+  const activeBookUrlRef = useRef(openBook.bookUrl)
+  activeBookUrlRef.current = currentBook.bookUrl
+  const [tocRefreshing, setTocRefreshing] = useState(false)
+  const tocRefreshingRef = useRef(false)
   const [content, setContent] = useState('')
   const [loadedChapterUrl, setLoadedChapterUrl] = useState('')
   const [message, setMessage] = useState('')
@@ -552,18 +559,26 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
   const bookName = currentBook.details.name || t('reader.defaultBookName', '书籍正文')
   const displayBookName = convertParagraphText(bookName, settings.scriptConvertMode)
 
-  // 当章节数过少时（如历史旧缓存残留），自动从服务端对齐最新全量目录
+  // 对齐最新全量目录：旧会话快照 / 离线恢复的目录可能停在旧章数，
+  // 后台静默拉一次服务端目录，只增不减（保留已有章节对象身份，避免正文重新加载与滚动跳动）。
   useEffect(() => {
-    if (currentBook.chapters.length <= 1) {
-      void api.chapters(currentBook.details.sourceId, currentBook.bookUrl)
-        .then(latestChapters => {
-          if (latestChapters.length > currentBook.chapters.length) {
-            setCurrentBook(prev => ({ ...prev, chapters: latestChapters }))
-          }
+    const sourceId = currentBook.details.sourceId
+    const bookUrl = currentBook.bookUrl
+    if (isLocalBook({ sourceId, bookUrl })) return
+    let cancelled = false
+    void api.chapters(sourceId, bookUrl)
+      .then(latestChapters => {
+        if (cancelled || latestChapters.length === 0) return
+        setCurrentBook(prev => {
+          if (prev.bookUrl !== bookUrl || latestChapters.length <= prev.chapters.length) return prev
+          const merged = mergeChapterList(prev.chapters, latestChapters)
+          saveReaderSession({ ...prev, chapters: merged }, chapterIndexRef.current)
+          return { ...prev, chapters: merged }
         })
-        .catch(() => undefined)
-    }
-  }, [currentBook.bookUrl, currentBook.chapters.length, currentBook.details.sourceId])
+      })
+      .catch(() => undefined)
+    return () => { cancelled = true }
+  }, [currentBook.bookUrl, currentBook.details.sourceId])
 
   // Sync cache status with bookshelf and local IndexedDB
   const syncCacheStatus = useCallback(async () => {
@@ -1579,6 +1594,59 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
   }, [chapterIndex, currentBook.chapters.length, persist, settings.ttsEngine, settings.pageMode, showBoundaryNotice, stopTts, stopAllEngines, t])
 
   /**
+   * 强制刷新章节列表（跳过服务端目录缓存直接回源）。
+   *
+   * 刷新后保留已有章节对象身份（`mergeChapterList`），当前阅读章节按 URL 重新定位，
+   * 因此正文加载 effect 不会重跑、滚动位置与页码不动；若原本停在末章，
+   * 目录变长后 `totalChapters` 立即更新，「下一章」按钮自动解锁。
+   */
+  const refreshChapterList = useCallback(async () => {
+    if (tocRefreshingRef.current) return
+    const sourceId = currentBook.details.sourceId
+    const bookUrl = currentBook.bookUrl
+    if (isLocalBook({ sourceId, bookUrl })) return
+    const beforeCount = currentBook.chapters.length
+    const currentUrl = currentBook.chapters[chapterIndex]?.url
+    tocRefreshingRef.current = true
+    setTocRefreshing(true)
+    try {
+      const latest = await api.refreshChapters(sourceId, bookUrl)
+      if (activeBookUrlRef.current !== bookUrl) return
+      if (!Array.isArray(latest) || latest.length === 0) {
+        throw new Error(t('reader.tocRefreshEmpty', '书源未返回章节'))
+      }
+      let nextIndex = chapterIndexRef.current
+      if (currentUrl) {
+        const matched = latest.findIndex(item => item.url === currentUrl)
+        if (matched >= 0) nextIndex = matched
+      }
+      if (nextIndex >= latest.length) nextIndex = Math.max(0, latest.length - 1)
+      setCurrentBook(prev => {
+        if (prev.bookUrl !== bookUrl) return prev
+        const merged = mergeChapterList(prev.chapters, latest)
+        saveReaderSession({ ...prev, chapters: merged }, nextIndex)
+        return { ...prev, chapters: merged }
+      })
+      if (nextIndex !== chapterIndexRef.current) setChapterIndex(nextIndex)
+      setCacheStatus(prev => ({ ...prev, total: Math.max(prev.total, latest.length) }))
+      const added = latest.length - beforeCount
+      if (added > 0) {
+        toast.success(t('reader.tocUpdated', { count: added, defaultValue: `目录已更新，新增 ${added} 章` }))
+      } else {
+        toast.info(t('reader.tocAlreadyLatest', '目录已是最新'))
+      }
+    } catch (error) {
+      if (activeBookUrlRef.current === bookUrl) {
+        const detail = error instanceof Error ? error.message : String(error)
+        toast.error(t('reader.tocRefreshFailed', { error: detail, defaultValue: `刷新目录失败：${detail}` }))
+      }
+    } finally {
+      tocRefreshingRef.current = false
+      setTocRefreshing(false)
+    }
+  }, [chapterIndex, currentBook, t])
+
+  /**
    * 在**当前阅读位置**加一条书签。
    *
    * 落点用「当前章内比例 × 本章正文字符数」换算成**章内字符偏移**（开源阅读的 `chapterPos` 语义），
@@ -1797,7 +1865,7 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
     setCurrentBook(newOpenBook)
     setChapterIndex(chosen.targetChapterIndex)
     preloadedContentRef.current.clear()
-    sessionStorage.setItem('legado-open-book-v1', JSON.stringify({ book: newOpenBook, index: chosen.targetChapterIndex }))
+    saveReaderSession(newOpenBook, chosen.targetChapterIndex)
   }
 
   // Load chapter content
@@ -2697,6 +2765,13 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
       <strong className="reader-header-title" title={displayBookName}>{displayBookName}</strong>
       <div className="reader-header-actions">
         <IconButton label={t('reader.switchSource', '切换书源')} icon="sliders" onClick={() => setShowSourceSwitch(true)} />
+        <IconButton
+          className={`refresh-toc-btn ${tocRefreshing ? 'refreshing' : ''}`}
+          label={tocRefreshing ? t('reader.tocRefreshing', '正在刷新目录...') : t('reader.refreshToc', '刷新章节列表')}
+          icon="refresh"
+          disabled={tocRefreshing || localBook}
+          onClick={() => { void refreshChapterList() }}
+        />
         <IconButton label={t('reader.bookmarks', '书签')} icon="bookmark" onClick={() => setShowBookmarks(true)} />
         <IconButton label={t('reader.settings', '阅读设置')} icon="settings" onClick={() => setActiveDrawer(d => d === 'settings' ? null : 'settings')} />
         <IconButton
@@ -2712,6 +2787,13 @@ export function ReaderScreen({ openBook, startIndex, settings, onSettingsChange,
       <header className="drawer-header">
         <div className="drawer-title"><Icon name="list" /><strong>{t('reader.toc', '目录')}</strong><small>{t('reader.totalChapters', { count: currentBook.chapters.length, defaultValue: `共 ${currentBook.chapters.length} 章` })}</small></div>
         <div className="drawer-header-actions">
+          <IconButton
+            className={`refresh-toc-btn ${tocRefreshing ? 'refreshing' : ''}`}
+            label={tocRefreshing ? t('reader.tocRefreshing', '正在刷新目录...') : t('reader.refreshToc', '刷新章节列表')}
+            icon="refresh"
+            disabled={tocRefreshing || localBook}
+            onClick={() => { void refreshChapterList() }}
+          />
           <IconButton
             className={`desktop-pin-btn ${settings.sidebarPinned ? 'pinned' : ''}`}
             label={settings.sidebarPinned ? t('reader.unpinSidebar', '取消固定目录') : t('reader.pinSidebar', '固定目录到侧边栏')}

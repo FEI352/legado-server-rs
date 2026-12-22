@@ -1224,7 +1224,10 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
 .reader-header-actions { justify-content: flex-end; }
 .reader-icon-button { width: 36px; height: 36px; display: grid; place-items: center; padding: 0; color: var(--ink); background: transparent; border-radius: 6px; }
 .reader-icon-button:hover { background: var(--surface-muted); }
+.reader-icon-button:disabled { opacity: 0.45; cursor: default; }
 .reader-icon-button svg { width: 18px; }
+.reader-icon-button.refreshing svg { animation: spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .reader-icon-button.refreshing svg { animation: none; } }
 
 /* ------------------------------------------------------------------
    小说阅读器书签（顶栏「书签」按钮打开列表；底部悬浮栏「添加书签」）
