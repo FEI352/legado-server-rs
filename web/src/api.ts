@@ -1,6 +1,8 @@
 import {
   putOfflineChapter,
   getOfflineChapter,
+  putCachedChapters,
+  getCachedChapters,
   saveShelfSnapshot,
   getShelfSnapshot,
   enqueueOfflineProgress,
@@ -36,6 +38,7 @@ export type ExploreSourceItem = { id: string; name: string; group?: string | nul
 export type ExploreCategory = { title: string; url?: string | null; subCategories: ExploreCategory[] }
 export type BookDetails = { sourceId: string; name: string; author?: string; intro?: string; coverUrl?: string; tocUrl: string; bookKind?: string; alternateSources?: SearchResult[]; variables?: Record<string, string> }
 export type Chapter = { index: number; title: string; url: string }
+export type ContentCacheOptions = { forceRefresh?: boolean; refresh?: boolean }
 export type ReadingProgress = { sourceId: string; bookUrl: string; chapterUrl: string; chapterIndex: number; scrollPosition: number; updatedAt: number; positionMs?: number | null; bookKind?: string }
 /**
  * 一条书签（与备份包 `bookmark.json` 同构）。
@@ -637,6 +640,120 @@ async function request<T>(path: string, init: RequestInit = {}, retriedAuth = fa
   return response.status === 204 ? undefined as T : response.json() as Promise<T>
 }
 
+const TOC_CACHE_TTL_MS = 5 * 60 * 1000
+
+/** 与后端 `content_processor::is_locked_preview_content` 保持同一组试读/登录墙标记。 */
+const LOCKED_PREVIEW_MARKERS = [
+  '扫码下载起点读书APP',
+  '扫码下载手机APP',
+  '下载起点读书APP',
+  '不再显示订阅提醒，自动订阅下一章',
+  '新设备和新账号立享免费读',
+  '试读结束',
+  '登录后阅读完整',
+  '登录后阅读全文',
+  '请登录后阅读',
+]
+
+/**
+ * 本地缓存中的正文只有在“非空、且不是试读/登录墙占位页”时才可信任。
+ * 错误页与登录墙绝不写入 IndexedDB，命中这类旧记录时也按未命中处理。
+ */
+export function isUsableChapterContent(content: unknown): content is string {
+  if (typeof content !== 'string') return false
+  const trimmed = content.trim()
+  if (!trimmed) return false
+  if (trimmed.length < 600 && LOCKED_PREVIEW_MARKERS.some(marker => trimmed.includes(marker))) {
+    return false
+  }
+  return true
+}
+
+function isValidChapterList(value: unknown): value is Chapter[] {
+  if (!Array.isArray(value) || value.length === 0) return false
+  return value.every(item => {
+    if (!item || typeof item !== 'object') return false
+    const chapter = item as { title?: unknown; url?: unknown }
+    return typeof chapter.title === 'string' && typeof chapter.url === 'string' && chapter.url.length > 0
+  })
+}
+
+async function readCachedChapterContent(sourceId: string, bookUrl: string, chapterUrl: string): Promise<{ title: string | null; content: string } | null> {
+  try {
+    const cached = await getOfflineChapter(sourceId, bookUrl, chapterUrl)
+    if (cached && isUsableChapterContent(cached.content)) return cached
+  } catch {
+    // IndexedDB 不可用或损坏时按未命中处理，继续走云端
+  }
+  return null
+}
+
+function writeCachedChapterContent(sourceId: string, bookUrl: string, chapterUrl: string, title: string | null, content: string): void {
+  if (!isUsableChapterContent(content)) return
+  void putOfflineChapter(sourceId, bookUrl, chapterUrl, title, content).catch(() => undefined)
+}
+
+async function readCachedToc(sourceId: string, bookUrl: string): Promise<{ chapters: Chapter[]; updatedAt: number } | null> {
+  try {
+    const cached = await getCachedChapters(sourceId, bookUrl)
+    if (cached && isValidChapterList(cached.chapters)) {
+      return { chapters: cached.chapters, updatedAt: cached.updatedAt }
+    }
+  } catch {
+    // IndexedDB 不可用时按未命中处理
+  }
+  return null
+}
+
+async function writeCachedToc(sourceId: string, bookUrl: string, chapters: Chapter[]): Promise<void> {
+  if (!isValidChapterList(chapters)) return
+  try {
+    await putCachedChapters(sourceId, bookUrl, chapters)
+  } catch {
+    // 本地写失败不影响本次返回
+  }
+}
+
+async function syncStaleChaptersFromCloud(sourceId: string, bookUrl: string): Promise<void> {
+  try {
+    const latest = await request<Chapter[]>('/api/books/chapters', {
+      method: 'POST',
+      body: JSON.stringify({ sourceId, bookUrl }),
+    })
+    await writeCachedToc(sourceId, bookUrl, latest)
+  } catch {
+    // 后台静默校验失败：保留旧本地目录，不打断阅读
+  }
+}
+
+async function fetchChaptersLocalFirst(sourceId: string, bookUrl: string, signal?: AbortSignal): Promise<Chapter[]> {
+  const cached = await readCachedToc(sourceId, bookUrl)
+  if (cached) {
+    if (Date.now() - cached.updatedAt > TOC_CACHE_TTL_MS) {
+      // 先返回本地缓存秒开，再让过期目录在后台静默向云端校验并写回
+      setTimeout(() => { void syncStaleChaptersFromCloud(sourceId, bookUrl) }, 0)
+    }
+    return cached.chapters
+  }
+  const latest = await request<Chapter[]>('/api/books/chapters', {
+    method: 'POST',
+    body: JSON.stringify({ sourceId, bookUrl }),
+    signal,
+  })
+  await writeCachedToc(sourceId, bookUrl, latest)
+  return latest
+}
+
+async function refreshChaptersFromCloud(sourceId: string, bookUrl: string): Promise<Chapter[]> {
+  const latest = await request<Chapter[]>('/api/books/chapters', {
+    method: 'POST',
+    cache: 'no-store',
+    body: JSON.stringify({ sourceId, bookUrl, refresh: true }),
+  })
+  await writeCachedToc(sourceId, bookUrl, latest)
+  return latest
+}
+
 export type TtsVoice = {
   id: string
   name: string
@@ -790,9 +907,13 @@ export const api = {
   ) =>
     request<LocalSearchResponse>('/api/search/local', { method: 'POST', body: JSON.stringify(payload), signal }),
   details: (sourceId: string, bookUrl: string, signal?: AbortSignal) => request<BookDetails>('/api/books/details', { method: 'POST', body: JSON.stringify({ sourceId, bookUrl }), signal }),
-  chapters: (sourceId: string, bookUrl: string, signal?: AbortSignal) => request<Chapter[]>('/api/books/chapters', { method: 'POST', body: JSON.stringify({ sourceId, bookUrl }), signal }),
+  /** 非强刷优先读本地 IndexedDB 目录秒开；过期后后台静默向云端校验并写回。 */
+  chapters: (sourceId: string, bookUrl: string, signal?: AbortSignal, options?: ContentCacheOptions) =>
+    options?.refresh || options?.forceRefresh
+      ? refreshChaptersFromCloud(sourceId, bookUrl)
+      : fetchChaptersLocalFirst(sourceId, bookUrl, signal),
   /** 强制刷新章节列表：跳过服务端目录缓存直接回源，成功后原子更新目录与章节索引。 */
-  refreshChapters: (sourceId: string, bookUrl: string) => request<Chapter[]>('/api/books/chapters', { method: 'POST', cache: 'no-store', body: JSON.stringify({ sourceId, bookUrl, refresh: true }) }),
+  refreshChapters: (sourceId: string, bookUrl: string) => refreshChaptersFromCloud(sourceId, bookUrl),
   /**
    * 漫画章节图片清单（方案 E · P1）。
    * 返回**服务端 key + 状态 + 宽高**；图片本身走 `imageUrl(key)`。
@@ -902,17 +1023,37 @@ export const api = {
         : '/api/books/images/cache?all=true',
       { method: 'DELETE' },
     ),
-  content: async (sourceId: string, chapterUrl: string, bookUrl?: string, signal?: AbortSignal) => {
+  content: async (
+    sourceId: string,
+    chapterUrl: string,
+    bookUrl?: string,
+    signalOrOptions?: AbortSignal | ContentCacheOptions,
+    options?: ContentCacheOptions,
+  ) => {
+    const signal = signalOrOptions && typeof signalOrOptions === 'object' && 'aborted' in signalOrOptions
+      ? signalOrOptions as AbortSignal
+      : undefined
+    const cacheOptions = signalOrOptions && typeof signalOrOptions === 'object' && !('aborted' in signalOrOptions)
+      ? signalOrOptions as ContentCacheOptions
+      : options
+    const forceRefresh = Boolean(cacheOptions?.forceRefresh || cacheOptions?.refresh || options?.forceRefresh || options?.refresh)
+    let cached: { title: string | null; content: string } | null = null
+    if (bookUrl) {
+      cached = await readCachedChapterContent(sourceId, bookUrl, chapterUrl)
+      if (cached && !forceRefresh) {
+        return { title: cached.title ?? undefined, content: cached.content }
+      }
+    }
     try {
       const res = await request<{ title?: string; content: string }>('/api/books/content', { method: 'POST', body: JSON.stringify({ sourceId, chapterUrl, bookUrl }), signal })
-      if (res?.content && bookUrl) {
-        void putOfflineChapter(sourceId, bookUrl, chapterUrl, res.title || null, res.content)
+      if (bookUrl && isUsableChapterContent(res?.content)) {
+        writeCachedChapterContent(sourceId, bookUrl, chapterUrl, res.title || null, res.content)
       }
       return res
     } catch (err) {
       if (bookUrl) {
-        const offline = await getOfflineChapter(sourceId, bookUrl, chapterUrl)
-        if (offline && offline.content) {
+        const offline = cached ?? await readCachedChapterContent(sourceId, bookUrl, chapterUrl)
+        if (offline && isUsableChapterContent(offline.content)) {
           return { title: offline.title ?? undefined, content: offline.content }
         }
       }

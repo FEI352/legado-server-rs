@@ -129,6 +129,15 @@ export default defineConfig({
             handler: 'NetworkOnly',
           },
           {
+            // 阅读接口是 POST，浏览器端由 api.ts 的 IndexedDB 本地优先缓存管理；
+            // 绝不能被 Service Worker 当成 GET 静态资源缓存。
+            urlPattern: ({ url }: { url: URL }) =>
+              url.pathname === '/api/books/chapters' ||
+              url.pathname === '/api/books/content',
+            method: 'POST',
+            handler: 'NetworkOnly',
+          },
+          {
             urlPattern: ({ url }: { url: URL }) => url.pathname.startsWith('/api/covers/'),
             handler: 'StaleWhileRevalidate',
             options: {
@@ -140,8 +149,8 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: ({ url }: { url: URL }) =>
-              url.pathname.startsWith('/api/shelf') || url.pathname.startsWith('/api/book/toc'),
+            urlPattern: ({ url, request }: { url: URL; request: Request }) =>
+              request.method === 'GET' && url.pathname.startsWith('/api/shelf'),
             handler: 'NetworkFirst',
             options: {
               cacheName: 'legado-meta-api',

@@ -31,9 +31,24 @@ export interface OfflineStorageStats {
   totalBytes: number
 }
 
+export type OfflineTocChapter = {
+  index: number
+  title: string
+  url: string
+}
+
+export interface OfflineTocRecord {
+  key: string // `${sourceId}::${bookUrl}`
+  sourceId: string
+  bookUrl: string
+  chapters: OfflineTocChapter[]
+  updatedAt: number
+}
+
 const DB_NAME = 'legado_offline_db'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const STORE_CHAPTERS = 'chapters'
+const STORE_TOCS = 'tocs'
 
 const SNAPSHOT_SHELF_KEY = 'legado_shelf_snapshot'
 const OFFLINE_PROGRESS_QUEUE_KEY = 'legado_offline_progress_queue'
@@ -43,10 +58,12 @@ let dbPromise: Promise<IDBDatabase> | null = null
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise
+  if (typeof indexedDB === 'undefined') {
+    // 不要把“当前环境无 IndexedDB”的拒绝缓存进 dbPromise：
+    // 否则同进程后续测试/环境恢复后又拿到旧的 rejected promise。
+    return Promise.reject(new Error('IndexedDB not supported in current environment'))
+  }
   dbPromise = new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      return reject(new Error('IndexedDB not supported in current environment'))
-    }
     const request = indexedDB.open(DB_NAME, DB_VERSION)
     request.onupgradeneeded = () => {
       const db = request.result
@@ -55,15 +72,25 @@ function openDb(): Promise<IDBDatabase> {
         store.createIndex('by_book', ['sourceId', 'bookUrl'], { unique: false })
         store.createIndex('by_cached_at', 'cachedAt', { unique: false })
       }
+      if (!db.objectStoreNames.contains(STORE_TOCS)) {
+        db.createObjectStore(STORE_TOCS, { keyPath: 'key' })
+      }
     }
     request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
+    request.onerror = () => {
+      dbPromise = null
+      reject(request.error)
+    }
   })
   return dbPromise
 }
 
 function makeChapterKey(sourceId: string, bookUrl: string, chapterUrl: string): string {
   return `${sourceId}::${bookUrl}::${chapterUrl}`
+}
+
+function makeTocKey(sourceId: string, bookUrl: string): string {
+  return `${sourceId}::${bookUrl}`
 }
 
 /**
@@ -138,6 +165,65 @@ export async function getOfflineChapter(
         } else {
           resolve(null)
         }
+      }
+      req.onerror = () => reject(req.error)
+    } catch (err) {
+      reject(err)
+    }
+  })
+}
+
+/**
+ * Persists a book's chapter list (TOC) for local-first reading.
+ * `updatedAt` is injectable so refresh/TTL behavior stays testable.
+ */
+export async function putCachedChapters(
+  sourceId: string,
+  bookUrl: string,
+  chapters: OfflineTocChapter[],
+  updatedAt = Date.now()
+): Promise<void> {
+  if (!sourceId || !bookUrl || !Array.isArray(chapters)) return
+  const db = await openDb()
+  const record: OfflineTocRecord = {
+    key: makeTocKey(sourceId, bookUrl),
+    sourceId,
+    bookUrl,
+    chapters,
+    updatedAt,
+  }
+
+  return new Promise((resolve, reject) => {
+    try {
+      const tx = db.transaction(STORE_TOCS, 'readwrite')
+      const store = tx.objectStore(STORE_TOCS)
+      const req = store.put(record)
+      req.onsuccess = () => resolve()
+      req.onerror = () => reject(req.error)
+    } catch (err) {
+      reject(err)
+    }
+  })
+}
+
+/**
+ * Reads a book's locally cached chapter list.
+ */
+export async function getCachedChapters(
+  sourceId: string,
+  bookUrl: string
+): Promise<OfflineTocRecord | null> {
+  const db = await openDb()
+  const key = makeTocKey(sourceId, bookUrl)
+
+  return new Promise((resolve, reject) => {
+    try {
+      const tx = db.transaction(STORE_TOCS, 'readonly')
+      const store = tx.objectStore(STORE_TOCS)
+      const req = store.get(key)
+      req.onsuccess = () => {
+        const record = req.result as OfflineTocRecord | undefined
+        resolve(record ?? null)
       }
       req.onerror = () => reject(req.error)
     } catch (err) {
