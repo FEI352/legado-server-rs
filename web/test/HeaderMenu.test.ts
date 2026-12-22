@@ -123,3 +123,94 @@ test('HeaderMenu - No hardcoded white-on-white text in AppHeader markup', async 
 })
 
 
+
+test('HeaderMenu - clicking app brand navigates to shelf, not library', async () => {
+  const { JSDOM } = await import('jsdom')
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+    url: 'https://example.test/#library',
+    pretendToBeVisual: true,
+  })
+  const win = dom.window
+  const keys = [
+    'window', 'document', 'navigator', 'localStorage', 'sessionStorage',
+    'HTMLElement', 'Node', 'Element', 'Event', 'CustomEvent',
+    'MutationObserver', 'getComputedStyle', 'requestAnimationFrame',
+    'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT',
+  ] as const
+  const saved = new Map<string, PropertyDescriptor | undefined>()
+  for (const key of keys) saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
+  const setGlobal = (key: string, value: unknown) => {
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true })
+  }
+  let root: { unmount: () => void } | null = null
+
+  try {
+    setGlobal('window', win)
+    setGlobal('document', win.document)
+    setGlobal('navigator', win.navigator)
+    setGlobal('localStorage', win.localStorage)
+    setGlobal('sessionStorage', win.sessionStorage)
+    setGlobal('HTMLElement', win.HTMLElement)
+    setGlobal('Node', win.Node)
+    setGlobal('Element', win.Element)
+    setGlobal('Event', win.Event)
+    setGlobal('CustomEvent', win.CustomEvent)
+    setGlobal('MutationObserver', win.MutationObserver)
+    setGlobal('getComputedStyle', win.getComputedStyle.bind(win))
+    setGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0))
+    setGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id))
+    setGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    Object.defineProperty(win, 'matchMedia', {
+      configurable: true,
+      value: () => ({
+        matches: false,
+        media: '',
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    })
+
+    const React = await import('react')
+    const { act } = React
+    const { createRoot } = await import('react-dom/client')
+    const { AppHeader: HeaderUnderTest } = await import('../src/AppHeader')
+    const navigated: string[] = []
+    const container = win.document.createElement('div')
+    win.document.body.appendChild(container)
+    root = createRoot(container)
+
+    await act(async () => {
+      root!.render(React.createElement(HeaderUnderTest, {
+        page: 'library',
+        settings: { ...defaultReaderSettings, theme: 'light' },
+        onSettingsChange: () => {},
+        onNavigate: (p) => { navigated.push(p) },
+        onLogout: () => {},
+      }))
+    })
+
+    const brand = container.querySelector('button.app-brand') as HTMLButtonElement | null
+    assert.ok(brand, 'app-brand button should render')
+    await act(async () => {
+      brand!.click()
+    })
+    assert.deepEqual(navigated, ['shelf'], 'clicking app brand should navigate to shelf')
+    assert.ok(!navigated.includes('library'), 'clicking app brand must not navigate to library')
+  } finally {
+    try {
+      if (root) {
+        const React = await import('react')
+        await React.act(async () => { root!.unmount() })
+      }
+    } catch {}
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else delete (globalThis as Record<string, unknown>)[key]
+    }
+    dom.window.close()
+  }
+})

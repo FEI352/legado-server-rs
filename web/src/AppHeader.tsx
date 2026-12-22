@@ -295,7 +295,7 @@ export function AppHeader({
       <button
         type="button"
         className="app-brand"
-        onClick={() => onNavigate('library')}
+        onClick={() => onNavigate('shelf')}
         aria-label={t('login.brand')}
       >
         <Logo size={22} />
