@@ -7383,3 +7383,92 @@ mark.search-highlight { background: var(--accent-soft); color: var(--accent); fo
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
 }
+
+/* ------------------------------------------------------------------
+   PWA Window Controls Overlay (WCO) safe area
+   安装版 PWA 在桌面 Edge/Chrome 使用 display_override 里的
+   window-controls-overlay 时，系统最小化/最大化/关闭按钮会浮在
+   页面最上层。
+   旧样式只预留了 safe-area-inset-*（刘海/圆角），这里按 titlebar-area-*
+   预留左右安全区，避免右侧「≡」菜单按钮被窗口控制键盖住；同时把顶栏设为
+   窗口拖拽区，并把所有交互元素标为 no-drag。背景改为实色 --surface，
+   与 pwaThemeSync.ts 写入的 theme_color 一致，
+   避免 color-mix + backdrop-blur 在上方标题栏处产生透色接缝。
+   ------------------------------------------------------------------ */
+@media (display-mode: window-controls-overlay) {
+  :root {
+    --wco-left: calc(env(titlebar-area-x, 0px) + 12px);
+    --wco-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px);
+    --wco-top: env(titlebar-area-height, 0px);
+  }
+
+  .app-page-header {
+    -webkit-app-region: drag;
+    app-region: drag;
+    height: max(calc(62px + var(--safe-top)), calc(var(--wco-top) + 26px));
+    padding-left: max(clamp(16px, 4vw, 48px), var(--safe-left), var(--wco-left));
+    padding-right: max(clamp(16px, 4vw, 48px), var(--safe-right), var(--wco-right));
+    padding-top: var(--safe-top);
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .reader-header {
+    -webkit-app-region: drag;
+    app-region: drag;
+    height: max(calc(56px + var(--safe-top)), calc(var(--wco-top) + 20px));
+    padding-left: max(clamp(16px, 4vw, 48px), var(--safe-left), var(--wco-left));
+    padding-right: max(clamp(16px, 4vw, 48px), var(--safe-right), var(--wco-right));
+    padding-top: var(--safe-top);
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .workspace-topbar {
+    -webkit-app-region: drag;
+    app-region: drag;
+    height: max(76px, calc(var(--wco-top) + 40px));
+    padding-left: max(clamp(22px, 4vw, 62px), var(--safe-left), var(--wco-left));
+    padding-right: max(clamp(22px, 4vw, 62px), var(--safe-right), var(--wco-right));
+    background: var(--surface);
+  }
+
+  .app-page-header button,
+  .app-page-header a,
+  .app-page-header input,
+  .app-page-header nav,
+  .app-page-header nav button,
+  .app-page-header .app-brand,
+  .app-page-header .header-actions,
+  .reader-header button,
+  .reader-header a,
+  .reader-header input,
+  .reader-header nav,
+  .reader-header .reader-header-left,
+  .reader-header .reader-header-actions,
+  .workspace-topbar button,
+  .workspace-topbar a,
+  .workspace-topbar input {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+}
+
+@media (display-mode: window-controls-overlay) and (min-width: 721px) {
+  .header-menu-dropdown {
+    top: max(calc(62px + var(--safe-top) + 6px), calc(var(--wco-top) + 26px + 6px));
+    right: max(clamp(16px, 4vw, 48px), var(--safe-right), var(--wco-right));
+  }
+}
+
+/* WCO 窄窗口（例如 768px 左右的桌面小窗）：右侧被系统按钮占掉 220px 后，
+   顶栏改用移动端同款紧凑排布，隐藏品牌文字并收紧导航内边距，避免折行。 */
+@media (display-mode: window-controls-overlay) and (max-width: 940px) {
+  .app-page-header .app-brand strong { display: none; }
+  .app-page-header .app-brand { padding: 4px; }
+  .app-page-header nav { gap: 0; }
+  .app-page-header nav button { padding: 0 8px; font-size: 13px; }
+  .app-page-header nav button.active::after { right: 6px; left: 6px; }
+}
