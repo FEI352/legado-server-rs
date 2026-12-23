@@ -656,13 +656,13 @@
     "editBookmark": "編輯書籤",
     "deleteBookmarkTitle": "刪除書籤",
     "deleteBookmarkMessage": "確認刪除這條書籤？",
-    "scriptConvert": "簡繁轉換",
+    "scriptConvert": "簡繁體",
     "scriptConvertOff": "關閉",
-    "scriptConvertT2S": "繁轉簡",
-    "scriptConvertS2T": "簡轉繁",
+    "scriptConvertT2S": "簡體",
+    "scriptConvertS2T": "繁體",
     "scriptConvertOffHint": "保持原文顯示",
-    "scriptConvertT2SHint": "繁體轉簡體顯示",
-    "scriptConvertS2THint": "簡體轉繁體顯示"
+    "scriptConvertT2SHint": "簡體顯示",
+    "scriptConvertS2THint": "繁體顯示"
   },
   "tts": {
     "title": "聽書設定",

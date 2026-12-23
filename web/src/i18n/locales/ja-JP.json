@@ -656,13 +656,13 @@
     "editBookmark": "しおりを編集",
     "deleteBookmarkTitle": "しおりを削除",
     "deleteBookmarkMessage": "このしおりを削除しますか？",
-    "scriptConvert": "簡繁変換",
+    "scriptConvert": "簡繁体",
     "scriptConvertOff": "オフ",
-    "scriptConvertT2S": "繁→簡",
-    "scriptConvertS2T": "簡→繁",
+    "scriptConvertT2S": "簡体字",
+    "scriptConvertS2T": "繁体字",
     "scriptConvertOffHint": "原文のまま表示",
-    "scriptConvertT2SHint": "繁体字を簡体字に変換",
-    "scriptConvertS2THint": "簡体字を繁体字に変換"
+    "scriptConvertT2SHint": "簡体字で表示",
+    "scriptConvertS2THint": "繁体字で表示"
   },
   "tts": {
     "title": "朗読設定",

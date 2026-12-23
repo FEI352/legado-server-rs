@@ -656,13 +656,13 @@
     "editBookmark": "Edit bookmark",
     "deleteBookmarkTitle": "Delete bookmark",
     "deleteBookmarkMessage": "Delete this bookmark?",
-    "scriptConvert": "Convert Chinese Script",
+    "scriptConvert": "Chinese Script",
     "scriptConvertOff": "Off",
-    "scriptConvertT2S": "Trad. → Simp.",
-    "scriptConvertS2T": "Simp. → Trad.",
+    "scriptConvertT2S": "Simplified",
+    "scriptConvertS2T": "Traditional",
     "scriptConvertOffHint": "Show original text",
-    "scriptConvertT2SHint": "Traditional to Simplified",
-    "scriptConvertS2THint": "Simplified to Traditional"
+    "scriptConvertT2SHint": "Simplified display",
+    "scriptConvertS2THint": "Traditional display"
   },
   "tts": {
     "title": "Speech Settings",

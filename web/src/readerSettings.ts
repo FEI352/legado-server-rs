@@ -45,7 +45,7 @@ export const defaultReaderSettings: ReaderSettings = {
   pageMode: 'scroll',
   maxWidth: 860,
   columnMode: 'auto',
-  scriptConvertMode: 'off',
+  scriptConvertMode: 't2s',
   shelfColumnsMode: 'auto',
   sidebarPinned: false,
   ttsEngine: 'edge',
@@ -82,9 +82,10 @@ export function parseColumnMode(mode: unknown): ReaderColumnMode {
   return 'auto'
 }
 
+// 旧值迁移：off/关闭/繁转简/t2s 统一归入「简体」(t2s)，简转繁/s2t 归入「繁体」(s2t)；底层 convertScript 仍保留 off 直通。
 export function parseScriptConvertMode(mode: unknown): ReaderScriptConvertMode {
-  if (mode === 't2s' || mode === 's2t') return mode
-  return 'off'
+  if (mode === 's2t' || mode === '简转繁' || mode === '繁体') return 's2t'
+  return 't2s'
 }
 
 export function parseShelfColumnsMode(mode: unknown): ShelfColumnsMode {

@@ -74,9 +74,13 @@ test('reader settings - parsing, math clamping and localStorage persistence', ()
 
   assert.equal(parseScriptConvertMode('t2s'), 't2s')
   assert.equal(parseScriptConvertMode('s2t'), 's2t')
-  assert.equal(parseScriptConvertMode('invalid'), 'off')
-  assert.equal(parseScriptConvertMode(undefined), 'off')
-  assert.equal(defaultReaderSettings.scriptConvertMode, 'off')
+  assert.equal(parseScriptConvertMode('off'), 't2s')
+  assert.equal(parseScriptConvertMode('关闭'), 't2s')
+  assert.equal(parseScriptConvertMode('繁转简'), 't2s')
+  assert.equal(parseScriptConvertMode('简转繁'), 's2t')
+  assert.equal(parseScriptConvertMode('invalid'), 't2s')
+  assert.equal(parseScriptConvertMode(undefined), 't2s')
+  assert.equal(defaultReaderSettings.scriptConvertMode, 't2s')
 
   assert.equal(parseMaxWidth(1000), 1000)
   assert.equal(parseMaxWidth(200), 560)
@@ -106,6 +110,11 @@ test('reader settings - parsing, math clamping and localStorage persistence', ()
     assert.equal(loadedSaved.theme, 'dark')
     assert.equal(loadedSaved.fontSize, 24)
     assert.equal(loadedSaved.scriptConvertMode, 't2s')
+
+    mockStorage['legado-reader-settings-v2'] = JSON.stringify({ scriptConvertMode: 'off' })
+    assert.equal(loadReaderSettings().scriptConvertMode, 't2s')
+    mockStorage['legado-reader-settings-v2'] = JSON.stringify({ scriptConvertMode: 's2t' })
+    assert.equal(loadReaderSettings().scriptConvertMode, 's2t')
   } finally {
     globalThis.window = originalWindow
   }
