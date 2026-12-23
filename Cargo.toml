@@ -1,6 +1,6 @@
 [package]
 name = "legado-server-rs"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "High-performance Rust rewrite of Legado Server (originally lukelzlz/legado-server) with React 19 Web UI and SQLite WAL compatibility."

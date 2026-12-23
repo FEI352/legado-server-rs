@@ -10,6 +10,12 @@ export function syncPwaThemeColor(theme: ReaderTheme): void {
   if (typeof document === 'undefined') return
   const color = PWA_THEME_COLORS[theme] ?? PWA_THEME_COLORS.light
   const isDark = theme === 'dark'
+  const colorScheme = isDark ? 'dark' : 'light'
+  document.documentElement.style.colorScheme = colorScheme
+  const colorSchemeMeta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')
+  if (colorSchemeMeta) {
+    colorSchemeMeta.content = colorScheme
+  }
   const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')
   if (metas.length === 0) {
     const meta = document.createElement('meta')
